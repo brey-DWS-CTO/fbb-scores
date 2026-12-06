@@ -43,6 +43,7 @@ export interface LeagueTransaction {
 
 /** What `mTransactions2` answers with. Only the fields read here. */
 export interface EspnTransactionItem {
+  toLineupSlotId?: number;
   playerId?: number;
   type?: string;
   fromTeamId?: number;

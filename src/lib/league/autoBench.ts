@@ -52,10 +52,19 @@ export function autoBenchCandidates(rows: readonly LeagueTransaction[], preferen
   });
 }
 
-/** Respect any explicit lineup move made after the pickup, including starting it intentionally. */
+/** Missing or changed acquisition placement is unsafe: a manager may have started it. */
+export function pickupPlacementIssue(raw: EspnTransactionsResponse, pickup: LeagueTransaction, currentSlot: number): string | null {
+  const tx = raw.transactions?.find(tx => tx.id === pickup.espnId && tx.status === 'EXECUTED' && tx.teamId === pickup.teamId);
+  const slot = tx?.items?.find(item => item.type === 'ADD' && item.playerId === pickup.playerId)?.toLineupSlotId;
+  if (!Number.isInteger(slot) || slot! < 0 || slot! > 11) return 'Skipped: ESPN did not confirm this pickup was originally auto-started; your lineup was preserved.';
+  if (slot !== currentSlot) return 'Skipped: pickup moved from its original starting slot; your lineup was preserved.';
+  return null;
+}
+
+/** Preserve team lineup choices even when ESPN omits the top-level team or completion time. */
 export function lineupChangedAfter(raw: EspnTransactionsResponse, pickup: LeagueTransaction): boolean {
-  return (raw.transactions ?? []).some(tx => tx.status === 'EXECUTED' && tx.teamId === pickup.teamId
+  return (raw.transactions ?? []).some(tx => tx.status === 'EXECUTED'
     && ['ROSTER', 'FUTURE_ROSTER', 'LINEUP'].includes(tx.type ?? '')
-    && Number.isFinite(tx.processDate) && tx.processDate! >= Date.parse(pickup.at)
-    && (tx.items ?? []).some(item => item.type === 'LINEUP' && item.playerId === pickup.playerId));
+    && (tx.teamId === pickup.teamId || (tx.items ?? []).some(item => item.toTeamId === pickup.teamId || item.fromTeamId === pickup.teamId || item.playerId === pickup.playerId))
+    && (!Number.isFinite(tx.processDate) || tx.processDate! >= Date.parse(pickup.at)));
 }

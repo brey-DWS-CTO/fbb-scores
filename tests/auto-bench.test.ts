@@ -13,7 +13,7 @@ const config = { leagueId: '123', seasonId: 2027, cookie: 'fixture', dryRun: fal
 function fixture() {
   const state: { autoBench: AutoBenchState; lineupManagement?: { rosterLocks: Record<string, string> } } = { autoBench: emptyAutoBenchState() };
   state.autoBench.preferences[team.owner] = { enabled: true, enabledAt: '2026-11-18T19:00:00Z', leagueId: '123', season: 2027, teamId: team.espnTeamId };
-  const raw: EspnTransactionsResponse = { transactions: [{ id: 'pickup', type: 'WAIVER', status: 'EXECUTED', teamId: team.espnTeamId, processDate: Date.parse('2026-11-18T20:05:00Z'), scoringPeriodId: 30, items: [{ type: 'ADD', playerId: 99, toTeamId: team.espnTeamId }] }] };
+  const raw: EspnTransactionsResponse = { transactions: [{ id: 'pickup', type: 'WAIVER', status: 'EXECUTED', teamId: team.espnTeamId, processDate: Date.parse('2026-11-18T20:05:00Z'), scoringPeriodId: 30, items: [{ type: 'ADD', toLineupSlotId: 0, playerId: 99, toTeamId: team.espnTeamId }] }] };
   const roster = { id: 123, seasonId: 2027, scoringPeriodId: 30, settings: { rosterSettings: { lineupSlotCounts: { '12': 3 }, isBenchUnlimited: false } }, teams: [{ id: team.espnTeamId, roster: { entries: [{ lineupSlotId: 0, playerPoolEntry: { id: 99 } }, { lineupSlotId: 4, playerPoolEntry: { id: 100 } }] } }] } as unknown as EspnLeagueResponse;
   let writes = 0;
   let reads = 0;
@@ -159,7 +159,7 @@ test('LM adds and queued LM claims are excluded even when in the starting lineup
 });
 test('one daily batch handles every starting pickup, and a later pickup cannot trigger a second batch', async () => {
   const f = fixture();
-  f.raw.transactions!.push({ ...f.raw.transactions![0], id: 'second', items: [{ type: 'ADD', playerId: 100, toTeamId: team.espnTeamId }] });
+  f.raw.transactions!.push({ ...f.raw.transactions![0], id: 'second', items: [{ type: 'ADD', toLineupSlotId: 4, playerId: 100, toTeamId: team.espnTeamId }] });
   const moved: number[] = [];
   f.deps.bench = async input => { moved.push(input.playerId); f.roster.teams[0].roster!.entries.find(entry => entry.playerPoolEntry.id === input.playerId)!.lineupSlotId = 12; return { ok: true, dryRun: false, status: 200, body: '', authFailed: false }; };
   await executeAutoBench(config, now, f.deps);
@@ -182,7 +182,7 @@ test('each opted-in owner gets their own single daily batch', async () => {
   const f = fixture(); const other = CONFIG_TEAMS[1];
   f.state.autoBench.preferences[other.owner] = { ...f.state.autoBench.preferences[team.owner], teamId: other.espnTeamId };
   f.roster.teams.push({ id: other.espnTeamId, roster: { entries: [{ lineupSlotId: 0, playerPoolEntry: { id: 200 } }] } } as unknown as EspnLeagueResponse['teams'][number]);
-  f.raw.transactions!.push({ ...f.raw.transactions![0], id: 'other-owner', teamId: other.espnTeamId, items: [{ type: 'ADD', playerId: 200, toTeamId: other.espnTeamId }] });
+  f.raw.transactions!.push({ ...f.raw.transactions![0], id: 'other-owner', teamId: other.espnTeamId, items: [{ type: 'ADD', toLineupSlotId: 0, playerId: 200, toTeamId: other.espnTeamId }] });
   const owners: number[] = [];
   f.deps.bench = async input => { owners.push(input.teamId); f.roster.teams.find(team => team.id === input.teamId)!.roster!.entries.find(entry => entry.playerPoolEntry.id === input.playerId)!.lineupSlotId = 12; return { ok: true, dryRun: false, status: 200, body: '', authFailed: false }; };
   await executeAutoBench(config, now, f.deps);
@@ -204,4 +204,37 @@ test('read-only check explains decisions and does not alter roster or daily clai
   f.raw.transactions![0].isLeagueManager = false;
   f.roster.teams[0].roster!.entries[0].lineupSlotId = 12;
   assert.equal(buildAutoBenchPreview(team.owner, config, f.state.autoBench, f.roster, f.raw, games, now).rows[0].decision, 'Skipped: not in your starting lineup');
+});
+
+
+test('manual start from bench, changed starting slot, and missing acquisition slot are preserved', async () => {
+  for (const slot of [12, 4, undefined]) {
+    const f = fixture();
+    f.raw.transactions![0].items![0].toLineupSlotId = slot;
+    const result = await executeAutoBench(config, now, f.deps);
+    assert.equal(f.writes(), 0);
+    assert.equal(result[0].status, 'skipped');
+    assert.match(result[0].note, /preserved/);
+  }
+});
+
+test('team lineup edits with missing timestamp or item-level team are preserved', async () => {
+  for (const processDate of [undefined, now.getTime()]) {
+    const f = fixture();
+    f.raw.transactions!.push({ type: 'ROSTER', status: 'EXECUTED', processDate, items: [{ type: 'LINEUP', playerId: 100, toTeamId: team.espnTeamId }] });
+    await executeAutoBench(config, now, f.deps);
+    assert.equal(f.writes(), 0);
+  }
+});
+
+
+test('a manual start arriving after the roster read is preserved', async () => {
+  const f = fixture(); const read = f.deps.roster; let reads = 0;
+  f.deps.roster = async () => {
+    const roster = await read();
+    if (++reads === 2) f.raw.transactions!.push({ type: 'ROSTER', status: 'EXECUTED', teamId: team.espnTeamId, processDate: now.getTime(), items: [{ type: 'LINEUP', playerId: 99 }] });
+    return roster;
+  };
+  await executeAutoBench(config, now, f.deps);
+  assert.equal(f.writes(), 0);
 });

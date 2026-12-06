@@ -1,4 +1,4 @@
-import { autoBenchCandidates, autoBenchSchedule, autoBenchWindow, lineupChangedAfter, type AutoBenchPreview, type AutoBenchState } from '../../src/lib/league/autoBench.js';
+import { autoBenchCandidates, autoBenchSchedule, autoBenchWindow, lineupChangedAfter, pickupPlacementIssue, type AutoBenchPreview, type AutoBenchState } from '../../src/lib/league/autoBench.js';
 import { normalizeTransactions, type EspnTransactionsResponse } from '../../src/lib/league/transactions.js';
 import { firstTip, pacific, type DayGame } from '../../src/lib/league/lmWeekend.js';
 import type { EspnLeagueResponse } from '../../src/types/index.js';
@@ -39,6 +39,7 @@ export function buildAutoBenchPreview(owner: string, config: EspnLmConfig, state
     else if (state?.dailyRuns?.[dailyKey]) decision = 'Skipped: your daily batch already ran';
     else if (!eligible.has(pickup.espnId + ':' + pickup.playerId)) decision = 'Skipped: outside the eligible pickup window';
     else if (lineupChangedAfter(transactions, pickup)) decision = 'Skipped: you changed this player’s lineup';
+    else if (pickupPlacementIssue(transactions, pickup, entry.lineupSlotId)) decision = pickupPlacementIssue(transactions, pickup, entry.lineupSlotId)!;
     else if (!autoBenchWindow(now, games)) decision = 'Skipped: outside today’s scheduled run window';
     else if (tip && now.getTime() >= Date.parse(tip) - 10 * 60_000) decision = 'Skipped: too close to tip-off';
     else if (state?.locks[`${config.leagueId}:${team.espnTeamId}`]) decision = 'Skipped: a prior move needs verification';
