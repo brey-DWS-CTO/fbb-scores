@@ -4,13 +4,13 @@ import { pacific, waiverHourFor, waiverRunAt, type DayGame } from './lmWeekend.j
 export interface AutoBenchWindow { date: string; waiverAt: string; runAt: string }
 export function autoBenchSchedule(date: string, games: readonly DayGame[]): AutoBenchWindow {
   const waiverAt = waiverRunAt(date, waiverHourFor(games).hourPT);
-  return { date, waiverAt, runAt: new Date(Date.parse(waiverAt) + 15 * 60_000).toISOString() };
+  return { date, waiverAt, runAt: new Date(Date.parse(waiverAt) + 5 * 60_000).toISOString() };
 }
 export interface AutoBenchPreview {
   checkedAt: string; runAt: string; optedIn: boolean;
   rows: Array<{ playerId: number; name: string; decision: string }>;
 }
-/** One daily run, fifteen minutes after the same waiver time used by the LM clock. */
+/** One daily run, five minutes after the same waiver time used by the LM clock. */
 export function autoBenchWindow(now: Date, games: readonly DayGame[]): AutoBenchWindow | null {
   const date = pacific(now).date;
   const schedule = autoBenchSchedule(date, games);

@@ -4,7 +4,7 @@ Owners enable **Auto-bench my new pickups** on **My Team**. All members can open
 
 ## Schedule
 
-A daily cron at 07:00 UTC plans the upcoming Pacific day's run. It publishes one Vercel Queue message delayed until 15 minutes after that day's waiver time, calculated using the same NBA schedule and Pacific-time rules as the waiver clock. Opting in also publishes idempotently, covering owners who join after the daily planner.
+A daily cron at 07:00 UTC plans the upcoming Pacific day's run. It publishes one Vercel Queue message delayed until 5 minutes after that day's waiver time, calculated using the same NBA schedule and Pacific-time rules as the waiver clock. Opting in also publishes idempotently, covering owners who join after the daily planner.
 
 The private queue consumer is `api/auto-bench.ts`, topic `daily-waiver-auto-bench`. Auto-bench is not invoked by `/api/notify/lm-clock`. Queue publish deduplication and durable per-owner daily claims prevent duplicate batches. Every eligible pickup in an owner's batch is considered. LM adds, including queued LM claims, are excluded.
 
@@ -30,7 +30,7 @@ After deployment through the Git integration, verify the daily planner publishes
 
 ## Manual-start protection and limits
 
-For 11:00 AM Pacific waivers, the scheduled delivery is 11:15 AM. It may execute until just before 11:20 AM; it does not catch up later. My Team shows today's calculated waiver and auto-bench times and the timestamp of the latest receipt.
+For 11:00 AM Pacific waivers, the scheduled delivery is 11:05 AM. It may execute until just before 11:10 AM; it does not catch up later. My Team shows today's calculated waiver and auto-bench times and the timestamp of the latest receipt.
 
 The worker now requires an explicit starting `toLineupSlotId` on the executed acquisition's ADD item, matching the current slot. A missing destination, an acquisition into bench/IR, or a changed starting slot produces a skipped receipt. This intentionally skips automation when ESPN omits acquisition placement. Any executed team lineup edit after acquisition also preserves the pickup; missing completion timestamps are treated conservatively. The feed is checked again immediately before submission.
 

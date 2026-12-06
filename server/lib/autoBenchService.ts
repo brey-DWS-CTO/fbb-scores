@@ -162,7 +162,7 @@ export async function executeAutoBench(config: EspnLmConfig, now: Date, deps: Au
 export async function runAutoBench(now = new Date(), expectedRunAt?: string): Promise<AutoBenchReceipt[]> {
   // Invoked only by the delayed daily queue delivery. Reject stale deliveries.
   const pt = pacific(now);
-  if (pt.minute < 15 || pt.minute >= 20) return [];
+  if (pt.minute < 5 || pt.minute >= 10) return [];
   const config = espnLmConfig();
   if (!config) return [];
   const games = await gamesOn(pt.date);

@@ -7,7 +7,7 @@ import { autoBenchCandidates, autoBenchWindow, emptyAutoBenchState, type AutoBen
 import { normalizeTransactions, type EspnTransactionsResponse } from '../src/lib/league/transactions.js';
 import type { EspnLeagueResponse } from '../src/types/index.js';
 
-const now = new Date('2026-11-18T20:15:00Z');
+const now = new Date('2026-11-18T20:05:00Z');
 const team = CONFIG_TEAMS[0];
 const config = { leagueId: '123', seasonId: 2027, cookie: 'fixture', dryRun: false };
 function fixture() {
@@ -81,7 +81,7 @@ test('a later explicit lineup choice is preserved', async () => {
   assert.equal((await executeAutoBench(config, now, f.deps))[0].status, 'skipped'); assert.equal(f.writes(), 0);
 });
 test('cutoff and unknown schedules prevent writes', async () => {
-  const f = fixture(); f.deps.firstTip = async () => '2026-11-18T20:20:00Z';
+  const f = fixture(); f.deps.firstTip = async () => '2026-11-18T20:10:00Z';
   assert.deepEqual(await executeAutoBench(config, now, f.deps), []); assert.equal(f.writes(), 0);
   f.deps.firstTip = async () => { throw new Error('offline'); };
   await assert.rejects(executeAutoBench(config, now, f.deps)); assert.equal(f.writes(), 0);
@@ -126,7 +126,7 @@ test('an uncertain successful write is reconciled with a read, never resubmitted
 test('a crashed pre-submission claim is released without retrying the pickup', async () => {
   const f = fixture();
   const key = `2027:pickup:${team.espnTeamId}:99`;
-  f.state.autoBench.receipts[key] = { owner: team.owner, teamId: team.espnTeamId, playerId: 99, at: '2026-11-18T20:10:00Z', status: 'processing', note: 'old-token' };
+  f.state.autoBench.receipts[key] = { owner: team.owner, teamId: team.espnTeamId, playerId: 99, at: '2026-11-18T20:00:00Z', status: 'processing', note: 'old-token' };
   f.state.autoBench.locks[`123:${team.espnTeamId}`] = key;
   await executeAutoBench(config, now, f.deps);
   assert.equal(f.state.autoBench.receipts[key].status, 'skipped');
@@ -139,16 +139,18 @@ test('opt-out immediately before durable submission cancels the write', async ()
 });
 
 test('daily timing follows normal and early waiver hours with daylight saving time', () => {
-  // Standard time: 3 PM waivers, 3:15 PM check.
-  assert.equal(autoBenchWindow(new Date('2026-11-18T23:15:00Z'), [])?.runAt, '2026-11-18T23:15:00.000Z');
+  // Standard time: 3 PM waivers, 3:05 PM check.
+  assert.equal(autoBenchWindow(new Date('2026-11-18T23:05:00Z'), [])?.runAt, '2026-11-18T23:05:00.000Z');
   assert.equal(autoBenchWindow(new Date('2026-11-18T23:00:00Z'), []), null);
-  assert.equal(autoBenchWindow(new Date('2026-11-18T23:30:00Z'), []), null);
+  assert.ok(autoBenchWindow(new Date('2026-11-18T23:09:59Z'), []));
+  assert.equal(autoBenchWindow(new Date('2026-11-18T23:10:00Z'), []), null);
+  assert.equal(autoBenchWindow(new Date('2026-11-18T23:15:00Z'), []), null);
   // Daylight time: same Pacific hour, a different UTC offset.
-  assert.ok(autoBenchWindow(new Date('2026-10-24T22:15:00Z'), []));
-  // Noon Saturday tip: 11 AM waivers, 11:15 AM check.
+  assert.ok(autoBenchWindow(new Date('2026-10-24T22:05:00Z'), []));
+  // Noon Saturday tip: 11 AM waivers, 11:05 AM check.
   const games = [{ home: 'BOS', away: 'DEN', tipoff: '2026-10-24T19:00:00Z' }];
-  assert.equal(autoBenchWindow(new Date('2026-10-24T18:15:00Z'), games)?.waiverAt, '2026-10-24T18:00:00.000Z');
-  assert.equal(autoBenchWindow(new Date('2026-10-24T22:15:00Z'), games), null);
+  assert.equal(autoBenchWindow(new Date('2026-10-24T18:05:00Z'), games)?.waiverAt, '2026-10-24T18:00:00.000Z');
+  assert.equal(autoBenchWindow(new Date('2026-10-24T22:05:00Z'), games), null);
 });
 test('LM adds and queued LM claims are excluded even when in the starting lineup', async () => {
   for (const type of ['FREEAGENT', 'WAIVER']) {

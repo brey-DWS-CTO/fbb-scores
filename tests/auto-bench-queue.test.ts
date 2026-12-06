@@ -16,12 +16,12 @@ test('daily planner sends one delayed message for normal, early and DST waiver d
   const normal = source();
   await scheduleAutoBench(new Date('2026-11-18T07:00:00Z'), normal.deps);
   assert.equal(normal.sent.length, 1);
-  assert.equal(normal.sent[0].message.runAt, '2026-11-18T23:15:00.000Z');
-  assert.equal(normal.sent[0].options.delaySeconds, 16 * 3600 + 15 * 60);
+  assert.equal(normal.sent[0].message.runAt, '2026-11-18T23:05:00.000Z');
+  assert.equal(normal.sent[0].options.delaySeconds, 16 * 3600 + 5 * 60);
   const early = source(); early.deps.games = async () => [{ home: 'BOS', away: 'DEN', tipoff: '2026-10-24T19:00:00Z' }];
   await scheduleAutoBench(new Date('2026-10-24T07:00:00Z'), early.deps);
-  assert.equal(early.sent[0].message.runAt, '2026-10-24T18:15:00.000Z');
-  assert.equal(early.sent[0].options.delaySeconds, 11 * 3600 + 15 * 60);
+  assert.equal(early.sent[0].message.runAt, '2026-10-24T18:05:00.000Z');
+  assert.equal(early.sent[0].options.delaySeconds, 11 * 3600 + 5 * 60);
   await scheduleAutoBench(new Date('2026-10-24T08:00:00Z'), early.deps);
   assert.equal(early.sent[0].options.idempotencyKey, early.sent[1].options.idempotencyKey);
 });
@@ -31,12 +31,12 @@ test('no opted-in owners means no schedule or queue read; a late opt-in schedule
   assert.equal(off.sent.length, 0);
   const late = source(); await scheduleAutoBench(new Date('2026-11-18T23:30:00Z'), late.deps);
   assert.equal(late.sent[0].message.date, '2026-11-19');
-  assert.equal(late.sent[0].message.runAt, '2026-11-19T23:15:00.000Z');
+  assert.equal(late.sent[0].message.runAt, '2026-11-19T23:05:00.000Z');
 });
 test('queue delivery validates league, season, date and due time before invoking the daily batch', async () => {
-  const message: AutoBenchMessage = { date: '2026-11-18', leagueId: '123', seasonId: 2027, runAt: '2026-11-18T23:15:00Z' };
+  const message: AutoBenchMessage = { date: '2026-11-18', leagueId: '123', seasonId: 2027, runAt: '2026-11-18T23:05:00Z' };
   let calls = 0;
-  const run = async (now: Date, expected?: string) => { calls++; assert.equal(now.toISOString(), '2026-11-18T23:15:00.000Z'); assert.equal(expected, message.runAt); return []; };
+  const run = async (now: Date, expected?: string) => { calls++; assert.equal(now.toISOString(), '2026-11-18T23:05:00.000Z'); assert.equal(expected, message.runAt); return []; };
   await deliverAutoBench(message, new Date(message.runAt), run);
   assert.equal(calls, 1);
   for (const patch of [{ leagueId: 'wrong' }, { seasonId: 2026 }, { date: '2026-11-19' }, { runAt: 'invalid' }]) await deliverAutoBench({ ...message, ...patch }, new Date(message.runAt), run);
