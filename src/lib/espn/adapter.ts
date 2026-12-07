@@ -1,3 +1,4 @@
+import { gamesCapFor, planWeek, seasonStartDate } from '../league/scores.js';
 import type {
   DailyMatchup,
   DailyPlayer,
@@ -98,23 +99,16 @@ export function normalizeLeagueResponse(
 
 /**
  * Calculate max games allowed for the current matchup period.
- * Uses the league's lineupSlotStatLimits (games per day limit × days in matchup period).
+ * Shares the weekly reader's ESPN scoring-day cap, including short NBA weeks.
  */
 function calcMaxGames(raw: EspnLeagueResponse, matchupPeriod?: number): number {
-  const { scheduleSettings, rosterSettings } = raw.settings;
-  const effectivePeriod = matchupPeriod ?? raw.status.currentMatchupPeriod;
-  const matchupScoringPeriods = scheduleSettings.matchupPeriods[String(effectivePeriod)];
-  const weeksInMatchup = matchupScoringPeriods ? matchupScoringPeriods.length : 1;
-
-  // lineupSlotStatLimits.15 has the games-per-day limit (statId 42 = GP)
-  const gpLimit = rosterSettings.lineupSlotStatLimits?.['15'];
-  if (gpLimit && gpLimit.statId === 42) {
-    // limitValue is per day (e.g. 4.2857 = 30/7), multiply by 7 to get per week, then by weeks
-    return Math.round(gpLimit.limitValue * 7 * weeksInMatchup);
+  if (raw.settings.proTeams?.length) {
+    return planWeek(raw, matchupPeriod ?? raw.status.currentMatchupPeriod, {
+      scoringPeriodId: 1, date: seasonStartDate(), source: 'season-start',
+    }).gamesCap ?? 30;
   }
-
-  // Fallback: 30 games per week
-  return 30 * weeksInMatchup;
+  const weeks = raw.settings.scheduleSettings.matchupPeriods[String(matchupPeriod ?? raw.status.currentMatchupPeriod)]?.length ?? 1;
+  return gamesCapFor(raw.settings, weeks * 7);
 }
 
 /**

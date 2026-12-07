@@ -43,7 +43,8 @@ before(async () => {
     }
     else if (url.hostname === 'lm-api-reads.fantasy.espn.com') {
       const views = config.params?.view ?? url.searchParams.getAll('view');
-      if ((Array.isArray(views) ? views : [views]).includes('mTransactions2')) data = { scoringPeriodId: 6, transactions: [] };
+      if (views === 'proTeamSchedules_wl') data = { settings: { proTeams: [{ id: 1, proGamesByScoringPeriod: {} }] } };
+      else if ((Array.isArray(views) ? views : [views]).includes('mTransactions2')) data = { scoringPeriodId: 6, transactions: [] };
       else data = { id: 123456, seasonId: 2027, scoringPeriodId: 6, settings: { rosterSettings: {
         lineupLocktimeType: 'INDIVIDUAL_GAME', rosterLocktimeType: 'FIRSTGAME_SCORINGPERIOD', isBenchUnlimited: true, lineupSlotCounts: { '0': 1, '12': 1 },
       } }, teams: store.CONFIG_TEAMS.map(team => ({ id: team.espnTeamId, roster: { entries: [

@@ -78,7 +78,7 @@ const SETTINGS = {
     rosterSettings: { lineupSlotStatLimits: { '15': { statId: 42, limitValue: 30 / 7 } } },
     scoringSettings: { scoringItems: SCORING },
     proTeams: [
-      { id: 13, abbrev: 'LAL', proGamesByScoringPeriod: { '15': [{ date: tipMs('2026-11-02') }] } },
+      { id: 13, abbrev: 'LAL', proGamesByScoringPeriod: Object.fromEntries(range(15, 21).map((id, offset) => [id, [{ date: tipMs(`2026-11-${String(2 + offset).padStart(2, '0')}`) }]])) },
     ],
   },
   teams: [
