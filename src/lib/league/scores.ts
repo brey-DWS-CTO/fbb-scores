@@ -322,6 +322,7 @@ export function scoringPeriodDates(proTeams: unknown): Map<number, string> {
       const period = Number(key);
       if (!Number.isInteger(period)) continue;
       for (const game of list(games)) {
+        if (dict(game).validForLocking === false) continue;
         const ms = num(dict(game).date);
         if (ms === null) continue;
         const iso = dateIsoInZone(new Date(ms), 'America/New_York');
@@ -461,7 +462,11 @@ export function planWeek(settings: unknown, requested: number | null, anchor: Da
     currentScoringPeriodId,
     days,
     weeks,
-    gamesCap: gamesCapFor(leagueSettings, days.length),
+    // ESPN prorates the daily limit by days with eligible NBA games, not
+    // calendar length (Week 8 has five scoring days: round(30 / 7 * 5) = 21).
+    // Keep every calendar day in the lineup view, including off days.
+    gamesCap: gamesCapFor(leagueSettings, known.size > 0
+      ? days.filter(day => known.has(day.scoringPeriodId)).length : days.length),
     anchor: line,
   };
 }

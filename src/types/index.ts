@@ -199,6 +199,7 @@ export interface EspnMatchupRaw {
 export interface EspnLeagueResponse {
   id: number;
   settings: {
+    proTeams?: unknown[];
     name: string;
     scheduleSettings: {
       matchupPeriodCount: number;

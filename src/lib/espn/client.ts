@@ -15,6 +15,22 @@ import { NBA_TEAM_ABBREV } from './calculations.js';
 
 const ESPN_BASE = 'https://lm-api-reads.fantasy.espn.com/apis/v3/games/fba';
 
+// The pro schedule lives on the season endpoint, not the private league endpoint.
+// Share the public read across clients and phones without retaining any credentials.
+const proScheduleCache = new Map<number, { until: number; read: Promise<unknown[]> }>();
+async function proTeamSchedule(seasonId: number): Promise<unknown[]> {
+  const hit = proScheduleCache.get(seasonId);
+  if (hit && hit.until > Date.now()) return hit.read;
+  const read = axios.get<{ settings?: { proTeams?: unknown[] } }>(`${ESPN_BASE}/seasons/${seasonId}`, {
+    params: { view: 'proTeamSchedules_wl' }, timeout: 10_000,
+  }).then(({ data }) => {
+    if (!Array.isArray(data.settings?.proTeams) || data.settings.proTeams.length === 0) throw new Error('ESPN scoring calendar is unavailable.');
+    return data.settings.proTeams;
+  }).catch(error => { proScheduleCache.delete(seasonId); throw error; });
+  proScheduleCache.set(seasonId, { until: Date.now() + 10 * 60_000, read });
+  return read;
+}
+
 interface EspnClientConfig {
   leagueId: string;
   seasonId: number;
@@ -251,7 +267,9 @@ export class EspnClient {
       },
     });
 
-    return data;
+    const body = data as EspnLeagueResponse;
+    body.settings.proTeams = await proTeamSchedule(this.seasonId);
+    return body;
   }
 
   /**
@@ -272,17 +290,20 @@ export class EspnClient {
       },
     });
 
-    return data;
+    const body = data as EspnLeagueResponse;
+    body.settings.proTeams = await proTeamSchedule(this.seasonId);
+    return body;
   }
 
   /**
    * What the scores page needs before it asks for any day: the fantasy
    * weeks and their days (`mSettings`), where the season stands
    * (`mStatus`), every team's record (`mTeam`), each NBA team's games
-   * by scoring period with tip-off times (`proTeamSchedules_wl`), which is
-   * how a scoring period becomes a calendar date, and every roster with
+   * by scoring period with tip-off times (the separate public season
+   * `proTeamSchedules_wl` read), which maps periods to dates, and every roster with
    * ESPN's rolling splits and projections (`mRoster`), which the daily
-   * box score's filter leaves out. Returned raw; the pure reader in
+   * box score's filter leaves out. The public calendar is attached under
+   * settings.proTeams; the pure reader in
    * `src/lib/league/scores.ts` takes it from here.
    */
   async fetchLeagueOverview(): Promise<unknown> {
@@ -296,12 +317,14 @@ export class EspnClient {
   async fetchWeekSettings(): Promise<unknown> {
     const { data } = await this.http.get<unknown>('', {
       params: {
-        view: ['mSettings', 'mStatus', 'mTeam', 'mRoster', 'proTeamSchedules_wl'],
+        view: ['mSettings', 'mStatus', 'mTeam', 'mRoster'],
         _: Date.now(),
       },
       paramsSerializer: { indexes: null },
     });
-    return data;
+    const body = data as EspnLeagueResponse;
+    body.settings.proTeams = await proTeamSchedule(this.seasonId);
+    return body;
   }
 
   /**
