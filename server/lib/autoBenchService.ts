@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { autoBenchCandidates, autoBenchWindow, emptyAutoBenchState, lineupChangedAfter, pickupKey, type AutoBenchReceipt, type AutoBenchState, type AutoBenchWindow } from '../../src/lib/league/autoBench.js';
+import { autoBenchCandidates, autoBenchWindow, emptyAutoBenchState, lineupChangedAfter, pickupPlacementIssue, pickupKey, type AutoBenchReceipt, type AutoBenchState, type AutoBenchWindow } from '../../src/lib/league/autoBench.js';
 import { normalizeTransactions, type EspnTransactionsResponse } from '../../src/lib/league/transactions.js';
 import type { EspnLeagueResponse } from '../../src/types/index.js';
 import { EspnClient } from '../../src/lib/espn/client.js';
@@ -99,7 +99,7 @@ export async function executeAutoBench(config: EspnLmConfig, now: Date, deps: Au
       const freshRaw = await deps.transactions();
       const freshRows = normalizeTransactions(freshRaw, { season: config.seasonId, teams: CONFIG_TEAMS, players: new Map() });
       if (!autoBenchCandidates(freshRows, state.autoBench?.preferences ?? {}, config.leagueId, config.seasonId, roster.scoringPeriodId, now).some(candidate => pickupKey(candidate) === key)) throw new Error('The pickup changed after it was selected.');
-      if (lineupChangedAfter(freshRaw, row)) throw new Error('A later lineup choice was preserved.');
+      if (lineupChangedAfter(freshRaw, row, results)) throw new Error('A later lineup choice was preserved.');
       const before = await deps.roster();
       checkRoster(before, config);
       if (before.scoringPeriodId !== roster.scoringPeriodId) throw new Error('The scoring day changed.');
@@ -107,6 +107,8 @@ export async function executeAutoBench(config: EspnLmConfig, now: Date, deps: Au
       const entries = team?.roster?.entries;
       const entry = entries?.find(entry => entry.playerPoolEntry.id === row.playerId);
       if (!entry || entry.lineupSlotId < 0 || entry.lineupSlotId > 11) throw new Error('Pickup is already benched or no longer in an active slot.');
+      const placementIssue = pickupPlacementIssue(freshRaw, row, entry.lineupSlotId);
+      if (placementIssue) throw new Error(placementIssue);
       const settings = before.settings.rosterSettings as typeof before.settings.rosterSettings & { lineupSlotCounts?: Record<string, number>; isBenchUnlimited?: boolean };
       const capacity = settings.lineupSlotCounts?.['12'];
       if (settings.isBenchUnlimited !== true && (!Number.isSafeInteger(capacity) || entries!.filter(entry => entry.lineupSlotId === 12).length >= capacity!)) throw new Error('No confirmed open bench spot.');
@@ -124,6 +126,15 @@ export async function executeAutoBench(config: EspnLmConfig, now: Date, deps: Au
         if (!autoBenchCandidates([row], state.preferences, config.leagueId, config.seasonId, before.scoringPeriodId, deps.clock?.() ?? new Date()).length) throw new Error('Auto-benching is off or the pickup expired.');
         state.receipts[key].expected = receipt.expected;
       });
+      const finalTransactions = await deps.transactions();
+      if (lineupChangedAfter(finalTransactions, row, results)) throw new Error('A later lineup choice was preserved.');
+      const finalPlacementIssue = pickupPlacementIssue(finalTransactions, row, entry.lineupSlotId);
+      if (finalPlacementIssue) throw new Error(finalPlacementIssue);
+      const finalState = await deps.readState();
+      if (!autoBenchCandidates([row], finalState.autoBench?.preferences ?? {}, config.leagueId, config.seasonId, before.scoringPeriodId, deps.clock?.() ?? new Date()).length) throw new Error('Auto-benching was turned off.');
+      if (finalState.lineupManagement?.rosterLocks[teamKey]) throw new Error('Another lineup operation needs verification.');
+      const finalClock = (deps.clock?.() ?? new Date()).getTime();
+      if (finalClock >= runAt + 5 * 60_000 || (tip && finalClock >= Date.parse(tip) - 10 * 60_000)) throw new Error('The auto-bench safety window has passed.');
       submitted = true;
       const result = await deps.bench({ teamId: row.teamId, playerId: row.playerId, scoringPeriodId: before.scoringPeriodId, fromLineupSlotId: entry.lineupSlotId });
       if (result.dryRun) {
@@ -154,7 +165,7 @@ export async function executeAutoBench(config: EspnLmConfig, now: Date, deps: Au
 export async function runAutoBench(now = new Date(), expectedRunAt?: string): Promise<AutoBenchReceipt[]> {
   // Invoked only by the delayed daily queue delivery. Reject stale deliveries.
   const pt = pacific(now);
-  if (pt.minute < 15 || pt.minute >= 20) return [];
+  if (pt.minute < 5 || pt.minute >= 10) return [];
   const config = espnLmConfig();
   if (!config) return [];
   const games = await gamesOn(pt.date);

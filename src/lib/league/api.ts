@@ -184,7 +184,7 @@ export interface SchedulePreviewResponse {
 
 /* The server takes either header pair. A session wins when we have one, so a
  * phone that has used a link stops sending the PIN around. */
-export interface AutoBenchView { enabled: boolean; available: boolean; latest: import('./autoBench.js').AutoBenchReceipt | null }
+export interface AutoBenchView { schedule: import('./autoBench.js').AutoBenchWindow | null; enabled: boolean; available: boolean; latest: import('./autoBench.js').AutoBenchReceipt | null }
 export async function fetchAutoBench(c: Credentials): Promise<AutoBenchView> {
   return (await axios.get<AutoBenchView>('/api/league/auto-bench', { headers: authHeaders(c) })).data;
 }

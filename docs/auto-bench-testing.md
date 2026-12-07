@@ -4,7 +4,7 @@ Owners enable **Auto-bench my new pickups** on **My Team**. All members can open
 
 ## Schedule
 
-A daily cron at 07:00 UTC plans the upcoming Pacific day's run. It publishes one Vercel Queue message delayed until 15 minutes after that day's waiver time, calculated using the same NBA schedule and Pacific-time rules as the waiver clock. Opting in also publishes idempotently, covering owners who join after the daily planner.
+A daily cron at 07:00 UTC plans the upcoming Pacific day's run. It publishes one Vercel Queue message delayed until 5 minutes after that day's waiver time, calculated using the same NBA schedule and Pacific-time rules as the waiver clock. Opting in also publishes idempotently, covering owners who join after the daily planner.
 
 The private queue consumer is `api/auto-bench.ts`, topic `daily-waiver-auto-bench`. Auto-bench is not invoked by `/api/notify/lm-clock`. Queue publish deduplication and durable per-owner daily claims prevent duplicate batches. Every eligible pickup in an owner's batch is considered. LM adds, including queued LM claims, are excluded.
 
@@ -27,3 +27,13 @@ node --require ./tests/tsx-windows-shim.cjs --import tsx --test --test-concurren
 These use injected or mocked ESPN and queue transports. They cover normal/early/DST waiver times, delayed delivery, owner/team binding, duplicate and concurrent delivery, multiple pickups in one batch, LM exclusions, bench capacity, later lineup choices, ambiguous writes, consent revocation, and a read-only check that leaves automation state unchanged.
 
 After deployment through the Git integration, verify the daily planner publishes successfully and Vercel delivers the private consumer at the planned time. The actual ESPN write path is covered by fixtures; validating the deployed queue transport and the first opted-in live pickup requires that production run. The latest result is visible in My Team and retained in the audit ledger.
+
+## Manual-start protection and limits
+
+For 11:00 AM Pacific waivers, the scheduled delivery is 11:05 AM. It may execute until just before 11:10 AM; it does not catch up later. My Team shows today's calculated waiver and auto-bench times and the timestamp of the latest receipt.
+
+The worker now requires an explicit starting `toLineupSlotId` on the executed acquisition's ADD item, matching the current slot. A missing destination, an acquisition into bench/IR, or a changed starting slot produces a skipped receipt. This intentionally skips automation when ESPN omits acquisition placement. Any executed team lineup edit after acquisition also preserves the pickup; missing completion timestamps are treated conservatively. The feed is checked again immediately before submission.
+
+These are conservative guards, not proof that the ESPN feed includes every manual move. A manual bench/start round trip back to the original slot can be invisible if ESPN omits its lineup history. Turning auto-bench off before editing the lineup prevents automation. A manager can also change ESPN between the final read and the write; ESPN does not offer an atomic compare-and-set in this transport. The screenshots establish the observed sequence, but cannot identify which transaction fields ESPN returned during that production run.
+
+Regression coverage includes an acquisition originally on the bench followed by a manual start, changed starting slots, missing acquisition slots, item-level team attribution, missing lineup timestamps, and a manual move arriving during the final roster read. No production ESPN moves are performed by these tests.

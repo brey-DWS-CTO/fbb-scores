@@ -4,13 +4,13 @@ import { pacific, waiverHourFor, waiverRunAt, type DayGame } from './lmWeekend.j
 export interface AutoBenchWindow { date: string; waiverAt: string; runAt: string }
 export function autoBenchSchedule(date: string, games: readonly DayGame[]): AutoBenchWindow {
   const waiverAt = waiverRunAt(date, waiverHourFor(games).hourPT);
-  return { date, waiverAt, runAt: new Date(Date.parse(waiverAt) + 15 * 60_000).toISOString() };
+  return { date, waiverAt, runAt: new Date(Date.parse(waiverAt) + 5 * 60_000).toISOString() };
 }
 export interface AutoBenchPreview {
   checkedAt: string; runAt: string; optedIn: boolean;
   rows: Array<{ playerId: number; name: string; decision: string }>;
 }
-/** One daily run, fifteen minutes after the same waiver time used by the LM clock. */
+/** One daily run, five minutes after the same waiver time used by the LM clock. */
 export function autoBenchWindow(now: Date, games: readonly DayGame[]): AutoBenchWindow | null {
   const date = pacific(now).date;
   const schedule = autoBenchSchedule(date, games);
@@ -52,10 +52,25 @@ export function autoBenchCandidates(rows: readonly LeagueTransaction[], preferen
   });
 }
 
-/** Respect any explicit lineup move made after the pickup, including starting it intentionally. */
-export function lineupChangedAfter(raw: EspnTransactionsResponse, pickup: LeagueTransaction): boolean {
-  return (raw.transactions ?? []).some(tx => tx.status === 'EXECUTED' && tx.teamId === pickup.teamId
+/** Missing or changed acquisition placement is unsafe: a manager may have started it. */
+export function pickupPlacementIssue(raw: EspnTransactionsResponse, pickup: LeagueTransaction, currentSlot: number): string | null {
+  const tx = raw.transactions?.find(tx => tx.id === pickup.espnId && tx.status === 'EXECUTED' && tx.teamId === pickup.teamId);
+  const slot = tx?.items?.find(item => item.type === 'ADD' && item.playerId === pickup.playerId)?.toLineupSlotId;
+  if (!Number.isInteger(slot) || slot! < 0 || slot! > 11) return 'Skipped: ESPN did not confirm this pickup was originally auto-started; your lineup was preserved.';
+  if (slot !== currentSlot) return 'Skipped: pickup moved from its original starting slot; your lineup was preserved.';
+  return null;
+}
+
+/** Preserve team lineup choices even when ESPN omits the top-level team or completion time. */
+export function lineupChangedAfter(raw: EspnTransactionsResponse, pickup: LeagueTransaction, receipts: readonly AutoBenchReceipt[] = []): boolean {
+  return (raw.transactions ?? []).some(tx => tx.status === 'EXECUTED'
     && ['ROSTER', 'FUTURE_ROSTER', 'LINEUP'].includes(tx.type ?? '')
-    && Number.isFinite(tx.processDate) && tx.processDate! >= Date.parse(pickup.at)
-    && (tx.items ?? []).some(item => item.type === 'LINEUP' && item.playerId === pickup.playerId));
+    && (tx.teamId === pickup.teamId || (tx.items ?? []).some(item => item.toTeamId === pickup.teamId || item.fromTeamId === pickup.teamId || item.playerId === pickup.playerId))
+    && (!Number.isFinite(tx.processDate) || tx.processDate! >= Date.parse(pickup.at))
+    // A verified bench from this batch is automation, not a new manager choice.
+    && !(tx.isLeagueManager === true && tx.items?.length === 1 && tx.items[0].type === 'LINEUP'
+      && tx.items[0].toLineupSlotId === 12 && tx.scoringPeriodId === pickup.scoringPeriodId
+      && receipts.some(receipt => receipt.status === 'benched' && receipt.teamId === pickup.teamId
+        && receipt.playerId === tx.items![0].playerId && Number.isFinite(tx.processDate)
+        && tx.processDate! >= Date.parse(receipt.at))));
 }

@@ -12,6 +12,7 @@ const tempParent = path.join(root, 'node_modules', '.tmp');
 let tempRoot = '';
 let server: Server;
 let base = '';
+let scheduleOffline = false;
 let store: typeof import('../server/lib/leagueStore.js');
 const headers = (owner = 'Brey') => ({ 'content-type': 'application/json', 'x-owner': owner, 'x-pin': 'fixture-only' });
 async function call(route: string, method = 'GET', body?: unknown, owner = 'Brey') {
@@ -36,7 +37,10 @@ before(async () => {
   axios.defaults.adapter = async config => {
     const url = new URL(config.url || '', config.baseURL);
     let data: unknown;
-    if (url.hostname === 'site.api.espn.com') data = { events: [] };
+    if (url.hostname === 'site.api.espn.com') {
+      if (scheduleOffline) throw new Error('Fixture schedule outage');
+      data = { events: [] };
+    }
     else if (url.hostname === 'lm-api-reads.fantasy.espn.com') {
       const views = config.params?.view ?? url.searchParams.getAll('view');
       if ((Array.isArray(views) ? views : [views]).includes('mTransactions2')) data = { scoringPeriodId: 6, transactions: [] };
@@ -176,4 +180,18 @@ test('any member can opt into their own My Team reads and use a check that never
   assert.equal((await call('auto-bench', 'PUT', { enabled: false }, 'Ryan')).status, 200);
   assert.equal((await call('my-team', 'GET', undefined, 'Ryan')).body.readEnabled, false);
   delete process.env.ESPN_COOKIE_STRING;
+});
+
+
+test('schedule outage does not hide the saved preference or prevent opt-out', async t => {
+  const at = Date.now();
+  t.mock.method(Date, 'now', () => at + 11 * 60_000);
+  scheduleOffline = true;
+  try {
+    const preference = await call('auto-bench');
+    assert.equal(preference.status, 200);
+    assert.equal(preference.body.schedule, null);
+    assert.equal(typeof preference.body.enabled, 'boolean');
+    assert.equal((await call('auto-bench', 'PUT', { enabled: false })).status, 200);
+  } finally { scheduleOffline = false; }
 });

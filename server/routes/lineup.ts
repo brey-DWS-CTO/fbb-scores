@@ -1,5 +1,7 @@
+import { gamesOn } from '../lib/nbaDay.js';
+import { pacific } from '../../src/lib/league/lmWeekend.js';
 import type { Router, RequestHandler } from 'express';
-import { emptyAutoBenchState } from '../../src/lib/league/autoBench.js';
+import { autoBenchSchedule, emptyAutoBenchState } from '../../src/lib/league/autoBench.js';
 import { scheduleAutoBench } from '../lib/autoBenchQueue.js';
 import { previewAutoBench } from '../lib/autoBenchPreview.js';
 import { espnLmConfig } from '../lib/espnLm.js';
@@ -40,7 +42,9 @@ export function registerLineupRoutes(router: Router, auth: RequestHandler, commi
     const preference = state?.preferences[owner];
     const enabled = Boolean(preference?.enabled && config && preference.leagueId === config.leagueId && preference.season === config.seasonId);
     const latest = Object.values(state?.receipts ?? {}).filter(row => row.owner === owner).sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
-    res.json({ enabled, available: config !== null, latest: latest ? { owner: latest.owner, teamId: latest.teamId, playerId: latest.playerId, at: latest.at, status: latest.status, note: latest.status === 'processing' ? 'Checking the pickup. Check ESPN if this does not finish.' : latest.note } : null });
+    const date = pacific(new Date()).date;
+    const schedule = await gamesOn(date).then(games => autoBenchSchedule(date, games)).catch(() => null);
+    res.json({ schedule, enabled, available: config !== null, latest: latest ? { owner: latest.owner, teamId: latest.teamId, playerId: latest.playerId, at: latest.at, status: latest.status, note: latest.status === 'processing' ? 'Checking the pickup. Check ESPN if this does not finish.' : latest.note } : null });
   }));
   router.put('/auto-bench', auth, directIdentity, safe(async (req, res) => {
     if (!req.body || typeof req.body.enabled !== 'boolean' || Object.keys(req.body).some(key => key !== 'enabled')) {

@@ -37,7 +37,7 @@ export async function scheduleAutoBench(now = new Date(), deps?: AutoBenchSchedu
   }
   const message: AutoBenchMessage = { date, leagueId: config.leagueId, seasonId: config.seasonId, runAt: schedule.runAt };
   await source.publish(message, { delaySeconds: Math.ceil((Date.parse(schedule.runAt) - now.getTime()) / 1000),
-    retentionSeconds: 172800, idempotencyKey: `auto-bench:${config.leagueId}:${config.seasonId}:${date}` });
+    retentionSeconds: 172800, idempotencyKey: `auto-bench:${config.leagueId}:${config.seasonId}:${date}:${schedule.runAt}` });
   return { scheduled: true, runAt: schedule.runAt };
 }
 /** Queue messages are private to Vercel. Validate binding and time anyway; never catch up late. */
