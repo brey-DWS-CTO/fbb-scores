@@ -43,7 +43,7 @@ export function registerLineupRoutes(router: Router, auth: RequestHandler, commi
     const enabled = Boolean(preference?.enabled && config && preference.leagueId === config.leagueId && preference.season === config.seasonId);
     const latest = Object.values(state?.receipts ?? {}).filter(row => row.owner === owner).sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
     const date = pacific(new Date()).date;
-    const schedule = autoBenchSchedule(date, await gamesOn(date));
+    const schedule = await gamesOn(date).then(games => autoBenchSchedule(date, games)).catch(() => null);
     res.json({ schedule, enabled, available: config !== null, latest: latest ? { owner: latest.owner, teamId: latest.teamId, playerId: latest.playerId, at: latest.at, status: latest.status, note: latest.status === 'processing' ? 'Checking the pickup. Check ESPN if this does not finish.' : latest.note } : null });
   }));
   router.put('/auto-bench', auth, directIdentity, safe(async (req, res) => {

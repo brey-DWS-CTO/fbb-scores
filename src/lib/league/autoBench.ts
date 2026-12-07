@@ -62,9 +62,15 @@ export function pickupPlacementIssue(raw: EspnTransactionsResponse, pickup: Leag
 }
 
 /** Preserve team lineup choices even when ESPN omits the top-level team or completion time. */
-export function lineupChangedAfter(raw: EspnTransactionsResponse, pickup: LeagueTransaction): boolean {
+export function lineupChangedAfter(raw: EspnTransactionsResponse, pickup: LeagueTransaction, receipts: readonly AutoBenchReceipt[] = []): boolean {
   return (raw.transactions ?? []).some(tx => tx.status === 'EXECUTED'
     && ['ROSTER', 'FUTURE_ROSTER', 'LINEUP'].includes(tx.type ?? '')
     && (tx.teamId === pickup.teamId || (tx.items ?? []).some(item => item.toTeamId === pickup.teamId || item.fromTeamId === pickup.teamId || item.playerId === pickup.playerId))
-    && (!Number.isFinite(tx.processDate) || tx.processDate! >= Date.parse(pickup.at)));
+    && (!Number.isFinite(tx.processDate) || tx.processDate! >= Date.parse(pickup.at))
+    // A verified bench from this batch is automation, not a new manager choice.
+    && !(tx.isLeagueManager === true && tx.items?.length === 1 && tx.items[0].type === 'LINEUP'
+      && tx.items[0].toLineupSlotId === 12 && tx.scoringPeriodId === pickup.scoringPeriodId
+      && receipts.some(receipt => receipt.status === 'benched' && receipt.teamId === pickup.teamId
+        && receipt.playerId === tx.items![0].playerId && Number.isFinite(tx.processDate)
+        && tx.processDate! >= Date.parse(receipt.at))));
 }

@@ -240,3 +240,33 @@ test('a manual start arriving after the roster read is preserved', async () => {
   await executeAutoBench(config, now, f.deps);
   assert.equal(f.writes(), 0);
 });
+
+
+test('opt-out during the final transaction read prevents submission', async () => {
+  const f = fixture(); const transactions = f.deps.transactions; let reads = 0;
+  f.deps.transactions = async () => {
+    const result = await transactions();
+    if (++reads === 3) f.state.autoBench.preferences[team.owner].enabled = false;
+    return result;
+  };
+  const result = await executeAutoBench(config, now, f.deps);
+  assert.equal(f.writes(), 0);
+  assert.equal(result[0].status, 'skipped');
+});
+
+
+test('verified auto-benches echoed in the feed do not cancel remaining pickups', async () => {
+  const f = fixture();
+  f.raw.transactions!.push({ ...f.raw.transactions![0], id: 'second', items: [{ type: 'ADD', toLineupSlotId: 4, playerId: 100, toTeamId: team.espnTeamId }] });
+  const moved: number[] = [];
+  f.deps.bench = async input => {
+    moved.push(input.playerId);
+    f.roster.teams[0].roster!.entries.find(entry => entry.playerPoolEntry.id === input.playerId)!.lineupSlotId = 12;
+    f.raw.transactions!.push({ id: `bench-${input.playerId}`, type: 'ROSTER', status: 'EXECUTED', isLeagueManager: true,
+      teamId: input.teamId, scoringPeriodId: input.scoringPeriodId, processDate: now.getTime(),
+      items: [{ type: 'LINEUP', playerId: input.playerId, toLineupSlotId: 12 }] });
+    return { ok: true, dryRun: false, status: 200, body: '', authFailed: false };
+  };
+  await executeAutoBench(config, now, f.deps);
+  assert.deepEqual(moved, [99, 100]);
+});
