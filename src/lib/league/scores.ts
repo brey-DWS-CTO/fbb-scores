@@ -39,6 +39,8 @@ export interface GameLine {
   minutesLeft: number | null;
   /** Actual time elapsed in overtime, when 48 minus minutesLeft no longer applies. */
   overtimeElapsedMinutes?: number;
+  /** NBA Cup championship: visible on the scoreboard, excluded from fantasy scoring. */
+  fantasyExcluded?: boolean;
 }
 
 export interface StatLine {
@@ -492,6 +494,10 @@ export function readNbaScoreboard(payload: unknown): Record<string, GameLine> {
   const games: Record<string, GameLine> = {};
   for (const event of list(dict(payload).events)) {
     const competition = dict(list(dict(event).competitions)[0]);
+    const note = list(competition.notes).map((value) => str(dict(value).headline) ?? '').join(' ');
+    const cupFinal = str(dict(competition.type).id) === '39'
+      || /(?:NBA Cup|In[- ]Season Tournament).*\b(?:Championship|Finals?)\b/i.test(note)
+        && !/semi|quarter/i.test(note);
     const status = dict(competition.status);
     const type = dict(status.type);
     const statusName = str(type.name) ?? '';
@@ -528,7 +534,8 @@ export function readNbaScoreboard(payload: unknown): Record<string, GameLine> {
     for (const [index, side] of sides.entries()) {
       const other = sides[1 - index];
       games[normalizeNbaTeamCode(side.code as string)] = {
-        status: gameStatus,
+        status: cupFinal ? 'off' : gameStatus,
+        ...(cupFinal ? { fantasyExcluded: true } : {}),
         opponent: normalizeNbaTeamCode(other.code as string),
         home: side.home,
         teamScore: side.score,
@@ -802,7 +809,7 @@ export function readEspnWeek(input: EspnWeekInput): ScoresWeek {
 
   for (const day of input.days) {
     const slot = days.find((entry) => entry.scoringPeriodId === day.scoringPeriodId);
-    if (slot) slot.games = day.games;
+    if (slot) slot.games = day.date === '2026-12-11' ? {} : day.games;
 
     for (const raw of list(dict(day.payload).schedule)) {
       const matchup = dict(raw);
@@ -875,13 +882,27 @@ export function readEspnWeek(input: EspnWeekInput): ScoresWeek {
 
   const finishSide = (draft: SideDraft): ScoreSide => {
     const meta = teams.get(draft.teamId);
+    let excludedPoints = 0;
+    for (const day of days) {
+      const key = String(day.scoringPeriodId);
+      let deduction = 0;
+      for (const player of draft.players.values()) {
+        const actual = player.days[key];
+        if (!actual || !(day.date === '2026-12-11' || actual.game?.fantasyExcluded)) continue;
+        if (actual.started) deduction += actual.points;
+        player.days[key] = { ...actual, points: 0, stats: null, rawStats: undefined, played: false, game: null };
+      }
+      excludedPoints += deduction;
+      if (day.date === '2026-12-11') draft.pointsByDay[key] = 0;
+      else if (deduction !== 0) draft.pointsByDay[key] = round1((draft.pointsByDay[key] ?? 0) - deduction);
+    }
     const summed = round1(Object.values(draft.pointsByDay).reduce((sum, value) => sum + value, 0));
     return {
       teamId: draft.teamId,
       name: meta?.name ?? `Team ${draft.teamId}`,
       abbrev: meta?.abbrev ?? '',
       record: meta?.record ?? { wins: 0, losses: 0, ties: 0 },
-      total: items.length > 0 ? summed : draft.total ?? summed,
+      total: items.length > 0 || draft.total === null ? summed : round1(draft.total - excludedPoints),
       pointsByDay: draft.pointsByDay,
       players: [...draft.players.values()],
       logoUrl: meta?.logoUrl ?? null,

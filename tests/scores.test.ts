@@ -866,3 +866,47 @@ test('ESPN scoring settings supply games limits before legacy roster settings, s
   assert.equal(gamesCapFor(settings, 14), 52);
   assert.equal(gamesCapFor({ lineupSlotStatLimits: { '15': { statId: 42, limitValue: 30 } } }, 6), 26);
 });
+
+
+test('Cup championship metadata excludes future finals but keeps other games on the same date', () => {
+  const games = readNbaScoreboard({ events: [{ competitions: [{
+    type: { id: '39', abbreviation: 'CC' }, notes: [{ headline: 'NBA Cup Championship' }],
+    status: { type: { state: 'post' } },
+    competitors: [
+      { team: { abbreviation: 'DEN' }, homeAway: 'home', score: '100' },
+      { team: { abbreviation: 'LAL' }, homeAway: 'away', score: '90' },
+    ],
+  }] }] });
+  assert.equal(games.DEN.fantasyExcluded, true);
+  assert.equal(games.DEN.status, 'off');
+  for (const date of ['2026-12-11', '2027-12-18', '2028-12-19']) {
+    const plan = planWeek(SETTINGS, 3, TODAY_ANCHOR);
+    plan.days = [{ scoringPeriodId: 17, date }];
+    const week = readEspnWeek({ plan, settings: SETTINGS, fetchedAt: '', days: [{
+      scoringPeriodId: 17, date, games: { ...games, GSW: line({}) },
+      payload: dayPayload(17,
+        [{ ...JOKIC, stats: JOKIC_DAY, points: JOKIC_DAY_POINTS }, { ...BENCH, points: 100 }],
+        [{ ...CURRY, stats: { '0': 30, '42': 1 }, points: 30 }]),
+    }] });
+    const { home, away } = week.matchups[0];
+    assert.equal(home.total, 0);
+    assert.equal(home.pointsByDay['17'], 0);
+    assert.equal(gamesPlayed(home, week), 0);
+    assert.equal(playerWeek(home.players[0], week).total, 0);
+    assert.equal(away.total, date === '2026-12-11' ? 0 : 30);
+    assert.equal(gamesPlayed(away, week), date === '2026-12-11' ? 0 : 1);
+  }
+});
+
+test('Cup semifinal notes are regular scoring games', () => {
+  const games = readNbaScoreboard({ events: [{ competitions: [{
+    type: { id: '1' }, notes: [{ headline: 'NBA Cup - Semifinal' }],
+    status: { type: { state: 'post' } },
+    competitors: [
+      { team: { abbreviation: 'DEN' }, homeAway: 'home', score: '100' },
+      { team: { abbreviation: 'LAL' }, homeAway: 'away', score: '90' },
+    ],
+  }] }] });
+  assert.equal(games.DEN.fantasyExcluded, undefined);
+  assert.equal(games.DEN.status, 'final');
+});
