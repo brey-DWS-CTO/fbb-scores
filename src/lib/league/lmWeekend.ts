@@ -216,6 +216,13 @@ export function lmAddWindow(now: string | Date, todaysGames: readonly DayGame[])
   return { open: true, reason: null, closesAt, opensAt, waiting: false };
 }
 
+/** Five scheduled attempts starting when the league permits adds. */
+export function needsClaimPolling(now: Date, games: readonly DayGame[]): boolean {
+  const window = lmAddWindow(now, games);
+  if (!window.open || !window.opensAt) return false;
+  return now.getTime() - Date.parse(window.opensAt) < 5 * 60_000;
+}
+
 export type LmAddStatus = 'requested' | 'waiting-for-drop' | 'added' | 'failsafe' | 'denied' | 'queued' | 'processing' | 'cancelled';
 
 /** Copy for the always-visible button, using the server's window and Pacific date. */

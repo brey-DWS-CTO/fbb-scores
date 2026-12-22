@@ -2,7 +2,7 @@
  * The weekend clock: keeps ESPN's waiver hour where the league wants it and
  * runs the LM adds members ask for.
  *
- * Runs from GET /api/notify/lm-clock every fifteen minutes (vercel.json) and
+ * Runs from GET /api/notify/lm-clock twice daily (vercel.json) and
  * when a member sends a request. Every run is idempotent: it reads what ESPN
  * has, works out what it should be, and writes only the difference. No
  * claims, no state of its own beyond the requests table.
@@ -16,6 +16,8 @@ import { EspnClient } from '../../src/lib/espn/client.js';
 import {
   checkLmAdd,
   firstTip,
+  isWeekend,
+  needsClaimPolling,
   earlyDays,
   lmAddAllowed,
   lmAddText,
@@ -188,6 +190,11 @@ export async function runLmClock(now = new Date()): Promise<LmClockRun> {
   const config = espnLmConfig();
   if (!config) return { at: now.toISOString(), date: pt.date, skipped: 'ESPN credentials are not configured', waiver: null, adds: [] };
   const waiver = pt.hour >= SET_HOUR_FROM_PT ? await keepWaiverHour(config, now) : null;
+  // Check ESPN in the morning and set tomorrow’s hour after both runs.
+  // Reconcile expired weekend requests once, after the last possible waiver.
+  if (!isWeekend(pt) || pt.hour < 16) {
+    return { at: now.toISOString(), date: pt.date, skipped: null, waiver, adds: [] };
+  }
   const adds = [...await runAdvanceLmClaims(config, now), ...await runAdds(config, now)];
   if (!config.dryRun) {
     try { await flushLmResultEmails(dataset.season, now); }
@@ -341,6 +348,15 @@ export async function queueLmClaim(owner: string, playerId: number, forDate: str
     status: 'queued', note: 'First submitted gets priority. Player must be free and have cleared normal waivers.', updatedAt: now.toISOString(), handledBy: null };
   await saveLmAddRequest(request);
   await appendAudit(owner, 'lm.claim.queued', { id: request.id, playerId, forDate });
+  // A submission during or after the last scheduled minute needs its own check.
+  if (forDate === today && lmAddWindow(now, games).open && (!needsClaimPolling(now, games) || pacific(now).minute === 9)) {
+    try {
+      await processLmClaims(now, playerId);
+      return (await listLmAddRequests(dataset.season)).find(row => row.id === request.id) ?? request;
+    } catch (error) {
+      console.error('[lm-claims] Immediate check failed', error instanceof Error ? error.message : error);
+    }
+  }
   return request;
 }
 
@@ -367,7 +383,7 @@ export interface ClaimRuntime {
 }
 
 /** First-submitted queue. A CAS lease survives overlapping cron runs and uncertain ESPN replies. */
-export async function runAdvanceLmClaims(config: EspnLmConfig, now = new Date(), runtime?: ClaimRuntime): Promise<LmClockRun['adds']> {
+export async function runAdvanceLmClaims(config: EspnLmConfig, now = new Date(), runtime?: ClaimRuntime, onlyPlayer?: number): Promise<LmClockRun['adds']> {
   const deps: ClaimRuntime = runtime ?? {
     list: () => listLmAddRequests(dataset.season), save: saveLmAddRequest, transition: transitionLmClaim,
     games: gamesOn, facts: async id => (await readClient(config).fetchPlayerFacts([id])).get(id),
@@ -376,7 +392,8 @@ export async function runAdvanceLmClaims(config: EspnLmConfig, now = new Date(),
   };
   const today = pacific(now).date;
   const allRequests = await deps.list();
-  const requests = allRequests.filter(row => ['queued', 'processing'].includes(row.status) && row.forDate <= today).sort(claimPriority);
+  const requests = allRequests.filter(row => ['queued', 'processing'].includes(row.status) && row.forDate <= today &&
+    (onlyPlayer === undefined || row.playerId === onlyPlayer)).sort(claimPriority);
   if (!requests.length) return [];
   const output: LmClockRun['adds'] = [];
   const weekday = pacific(now).weekday;
@@ -432,12 +449,20 @@ export async function runAdvanceLmClaims(config: EspnLmConfig, now = new Date(),
 
 /** The minute clock does only claim processing; waiver-hour maintenance stays on its existing clock. */
 export async function runLmClaimClock(now = new Date()): Promise<LmClockRun['adds']> {
-  const weekday = pacific(now).weekday;
-  if (weekday !== 0 && weekday !== 6) return [];
+  const pt = pacific(now);
+  if (!isWeekend(pt)) return [];
   const config = espnLmConfig();
   if (!config) return [];
-  const adds = await runAdvanceLmClaims(config, now);
-  if (!config.dryRun) {
+  // The public scoreboard needs no database connection.
+  if (!needsClaimPolling(now, await gamesOn(pt.date))) return [];
+  return processLmClaims(now);
+}
+
+async function processLmClaims(now: Date, onlyPlayer?: number) {
+  const config = espnLmConfig();
+  if (!config) return [];
+  const adds = await runAdvanceLmClaims(config, now, undefined, onlyPlayer);
+  if (!config.dryRun && adds.length > 0) {
     try { await flushLmResultEmails(dataset.season, now); }
     catch (error) { console.error('[lm-result] Email retry deferred:', error instanceof Error ? error.message : 'unknown error'); }
   }

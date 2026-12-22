@@ -5,6 +5,7 @@ import {
   earlyDays,
   easternHour,
   firstTip,
+  needsClaimPolling,
   hourLabel,
   lastWaiverRunBefore,
   lmAddAllowed,
@@ -19,6 +20,19 @@ import {
 const SAT = '2026-10-24';
 const game = (home: string, away: string, tipoff: string): DayGame => ({ home, away, tipoff });
 const noon = game('LAL', 'GSW', `${SAT}T19:00:00.000Z`); // 12:00 PM PT
+
+test('only poll in the first five eligible minutes after waivers', () => {
+  const at = (time: string) => new Date(`${SAT}T${time}:00Z`);
+  assert.equal(needsClaimPolling(at('18:04'), [noon]), false);
+  assert.equal(needsClaimPolling(at('18:05'), [noon]), true);
+  assert.equal(needsClaimPolling(at('18:09'), [noon]), true);
+  assert.equal(needsClaimPolling(at('18:10'), [noon]), false);
+  assert.equal(needsClaimPolling(at('19:00'), [noon]), false);
+  assert.equal(needsClaimPolling(at('18:30'), []), false);
+  const winter = game('LAL', 'GSW', '2026-12-20T20:00:00.000Z');
+  assert.equal(needsClaimPolling(new Date('2026-12-20T19:05:00Z'), [winter]), true);
+  assert.equal(needsClaimPolling(new Date('2026-12-20T19:10:00Z'), [winter]), false);
+});
 const halfPastTwelve = game('BOS', 'NYK', `${SAT}T19:30:00.000Z`); // 12:30 PM PT
 const evening = game('DEN', 'PHX', `${SAT}T02:00:00.000Z`); // Fri 7 PM PT, the night before
 const seven = game('MIA', 'ORL', `${SAT}T02:00:00.000Z`);
