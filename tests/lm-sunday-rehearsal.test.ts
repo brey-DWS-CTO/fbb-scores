@@ -57,7 +57,7 @@ before(async () => {
   service=await import(pathToFileURL(path.join(fixture,'server/lib/lmWeekendService.ts')).href);
   store=await import(pathToFileURL(path.join(fixture,'server/lib/leagueStore.ts')).href);
   const {FALLBACK_PLAYER_POOL}=await import(pathToFileURL(path.join(fixture,'server/lib/playerPoolService.ts')).href);
-  players=FALLBACK_PLAYER_POOL.players.filter((p: {espnId:number|null})=>p.espnId).slice(0,4).map((p: {espnId:number})=>p.espnId);
+  players=FALLBACK_PLAYER_POOL.players.filter((p: {espnId:number|null})=>p.espnId).slice(0,6).map((p: {espnId:number})=>p.espnId);
 });
 
 after(()=>{axios.defaults.adapter=originalAdapter;if(fixture)rmSync(fixture,{recursive:true,force:true});});
@@ -123,4 +123,31 @@ test('a later competing claim receives the claimed-first email reason',async()=>
   const saved=(await store.listLmAddRequests(2027)).find(row=>row.id===claim.id)!;
   assert.equal(saved.status,'denied');
   assert.match(lmResultEmail(saved,'https://league.test')!.lines.join(' '),/Another team claimed this player first/);
+});
+
+test('a late claim with a full roster retries only for the right league before tip', async () => {
+  delete process.env.VERCEL;
+  result = 'full';
+  const late = new Date('2026-10-25T20:25:00Z');
+  const claim = await service.queueLmClaim('Kyle', players[4], '2026-10-25', late);
+  assert.equal(claim.status, 'queued');
+  assert.match(claim.note, /No open roster spot/);
+  const beforeRetry = posts;
+  const due = new Date('2026-10-25T20:28:00Z');
+  const message = { date: claim.forDate, leagueId: config.leagueId, seasonId: 2027, due: due.getTime() };
+  result = 'ok';
+  await service.deliverLmRetry({ ...message, leagueId: 'other' }, due);
+  await service.deliverLmRetry(message, late);
+  assert.equal(posts, beforeRetry);
+  await service.deliverLmRetry(message, due);
+  await service.deliverLmRetry(message, due);
+  assert.equal(posts, beforeRetry + 1);
+  assert.equal((await store.listLmAddRequests(2027)).find(row => row.id === claim.id)?.status, 'added');
+});
+
+test('one evening pass closes every competing queued claim', async () => {
+  const claims = await Promise.all(['Kyle', 'Ryan'].map(owner =>
+    service.queueLmClaim(owner, players[5], '2026-10-25', submitted)));
+  const output = await service.runAdvanceLmClaims(config, new Date('2026-10-25T23:00:00Z'));
+  for (const claim of claims) assert.equal(output.find(row => row.id === claim.id)?.status, 'denied');
 });

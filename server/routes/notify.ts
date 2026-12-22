@@ -1,28 +1,14 @@
 import { reconcileFinalScores } from '../lib/finalScoresService.js';
 import { runProjectionEvaluationClock } from '../lib/projectionEvaluationService.js';
 import { runMissedGamesClock } from '../lib/missedGamesService.js';
-/**
- * The clocks. Mounted at /api/notify.
- *
- * Two jobs on two schedules (see vercel.json), both behind
- * `Authorization: Bearer $CRON_SECRET`:
- *  - GET /api/notify/tick, every hour: send whatever reminders are due.
- *  - GET /api/notify/team-names, Mondays: refresh the ESPN team names.
- *
- * They are split because the database sleeps when nobody asks it anything,
- * and every hourly question woke it. The hourly run now ends without a query
- * unless a reminder window is open, and names change rarely enough that once
- * a week is plenty. Everything the reminder run decides lives in
- * src/lib/league/notifications.ts; this route only guards the door and reports
- * what went out.
- */
 import { Router, type Request, type Response } from 'express';
 import { scheduleAutoBench } from '../lib/autoBenchQueue.js';
 import { runDueReminders } from '../lib/notifier.js';
 import { runGamesWarnings } from '../lib/gamesWarningService.js';
 import { refreshTeamNamesNow } from '../lib/teamNameService.js';
-import { pullTransactionsIfStale } from '../lib/transactionService.js';
-import { runLmClock, runLmClaimClock } from '../lib/lmWeekendService.js';
+import { pacific } from "../../src/lib/league/lmWeekend.js";
+import { pullTransactions } from "../lib/transactionService.js";
+import { retryPastAdds, runLmClock, runLmClaimClock } from '../lib/lmWeekendService.js';
 import { appOrigin } from './auth.js';
 
 const router = Router();
@@ -53,6 +39,18 @@ router.get('/final-scores', async (req: Request, res: Response) => {
   catch (error) { console.error('[final-scores]', error); res.status(502).json({ error: error instanceof Error ? error.message : 'Final score reconciliation failed' }); }
 });
 
+// Daily score snapshots have their own Pacific 7 and 8 AM guards.
+router.get('/scoring', async (req: Request, res: Response) => {
+  if (!allowed(req)) { res.status(401).json({ error: 'Not for you' }); return; }
+  const now = new Date();
+  const [evaluation, retries, missedGames] = await Promise.all([
+    runProjectionEvaluationClock(now).catch(() => ({ error: 'Forecast evaluation failed' })),
+    pacific(now).hour === 8 ? retryPastAdds(now) : null,
+    runMissedGamesClock(now).catch(() => ({ error: 'Missed-games refresh failed' })),
+  ]);
+  res.json({ evaluation, missedGames, retries });
+});
+
 /** GET /api/notify/tick: send whatever the clock says is due. */
 router.get('/tick', async (req: Request, res: Response) => {
   if (!allowed(req)) {
@@ -60,23 +58,18 @@ router.get('/tick', async (req: Request, res: Response) => {
     return;
   }
   try {
-    const evaluationPromise = runProjectionEvaluationClock(new Date()).catch(() => ({ error: 'Forecast evaluation failed; saved captures retained' }));
     // A failed ESPN read must not prevent the other league reminders.
     const games = await runGamesWarnings(new Date(), appOrigin(req)).catch((err: unknown) => {
       console.error('[notify] lineup warnings failed:', err instanceof Error ? err.message : err);
       return { due: 0, sent: 0, error: 'Lineup warnings failed' };
     });
-    // The moves feed fills on the hour too, so the table is whole even when
-    // nobody opens the page. A failed pull is logged, never fatal here.
-    const missedGames = await runMissedGamesClock(new Date()).catch(() => ({ error: 'Missed-games refresh failed; saved records retained' }));
-    const moves = await pullTransactionsIfStale();
-    if (moves && moves.added > 0) console.log(`[transactions] tick: ${moves.added} new`);
-    const run = await runDueReminders(new Date(), appOrigin(req));
+    const now = new Date();
+    const pt = pacific(now);
+    if (pt.weekday === 0 && pt.hour === 7) await pullTransactions();
+    const run = await runDueReminders(now, appOrigin(req));
     // Counts only. Who was mailed is not something a log needs to carry.
     console.log(`[notify] tick: ${run.sent} of ${run.due} due reminders sent`);
-    const evaluation = await evaluationPromise;
-    console.log('[forecast evaluation]', JSON.stringify(evaluation));
-    res.json({ ...run, games, missedGames, evaluation });
+    res.json({ ...run, games });
   } catch (err) {
     console.error('[notify] tick failed:', err instanceof Error ? err.message : err);
     res.status(500).json({ error: 'The reminder run failed' });
@@ -105,7 +98,7 @@ router.get('/team-names', async (req: Request, res: Response) => {
 });
 
 /**
- * GET /api/notify/lm-clock, every fifteen minutes: keep ESPN's waiver hour
+ * GET /api/notify/lm-clock, twice daily: keep ESPN's waiver hour
  * where the league wants it and run any LM adds that are due.
  */
 router.get('/lm-clock', async (req: Request, res: Response) => {
