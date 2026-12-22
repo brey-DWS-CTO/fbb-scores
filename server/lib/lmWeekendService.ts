@@ -9,6 +9,7 @@
  *
  * The rules themselves live in src/lib/league/lmWeekend.ts.
  */
+import { QueueClient } from '@vercel/queue';
 import { randomUUID } from 'node:crypto';
 import rawDataset from '../../src/data/league-2027.json' with { type: 'json' };
 import type { LeagueDataset } from '../../src/lib/keeper/types.js';
@@ -158,16 +159,22 @@ async function attemptAdd(config: EspnLmConfig, request: LmAddRequest, by: strin
 }
 
 /** Try every open request whose day it is, and failsafe the ones whose day has passed. */
-async function runAdds(config: EspnLmConfig, now: Date): Promise<LmClockRun['adds']> {
+async function runAdds(config: EspnLmConfig, now: Date, pastOnly = false): Promise<LmClockRun['adds']> {
   const pt = pacific(now);
   const out: LmClockRun['adds'] = [];
-  const games = await gamesOn(pt.date);
+  const games = pastOnly ? [] : await gamesOn(pt.date);
   const window = lmAddWindow(now, games);
   for (const request of await listLmAddRequests(dataset.season)) {
     if (['added', 'denied', 'queued', 'processing', 'cancelled'].includes(request.status)) continue;
+    if (pastOnly && request.forDate >= pt.date) continue;
     let next = request;
     if (request.forDate === pt.date && request.status !== 'failsafe') {
-      if (window.open) next = await attemptAdd(config, request, null);
+      if (window.open) {
+        // Duplicate queue deliveries must not both retry the same direct add.
+        if (now.getTime() - Date.parse(request.updatedAt) < 30_000) continue;
+        if (!await transitionLmClaim({ ...request, updatedAt: now.toISOString() }, request)) continue;
+        next = await attemptAdd(config, request, null);
+      }
       else if (firstTip(games) && now.toISOString() >= firstTip(games)!) {
         next = { ...request, status: 'failsafe', note: 'Not added before the first tip. His points count today; the add goes through for tomorrow.', updatedAt: now.toISOString() };
         await postToSlack(lmAddText(next));
@@ -184,13 +191,19 @@ async function runAdds(config: EspnLmConfig, now: Date): Promise<LmClockRun['add
   return out;
 }
 
+// Retry yesterday's missed adds alongside the daily score refresh.
+export async function retryPastAdds(now: Date) {
+  const config = espnLmConfig();
+  return config ? runAdds(config, now, true) : [];
+}
+
 /** One tick of the clock. Safe to call as often as you like. */
 export async function runLmClock(now = new Date()): Promise<LmClockRun> {
   const pt = pacific(now);
   const config = espnLmConfig();
   if (!config) return { at: now.toISOString(), date: pt.date, skipped: 'ESPN credentials are not configured', waiver: null, adds: [] };
   const waiver = pt.hour >= SET_HOUR_FROM_PT ? await keepWaiverHour(config, now) : null;
-  // Check ESPN in the morning and set tomorrow’s hour after both runs.
+  // Check ESPN in the morning and set tomorrowï¿½s hour after both runs.
   // Reconcile expired weekend requests once, after the last possible waiver.
   if (!isWeekend(pt) || pt.hour < 16) {
     return { at: now.toISOString(), date: pt.date, skipped: null, waiver, adds: [] };
@@ -255,6 +268,8 @@ export async function requestLmAdd(owner: string, playerId: number, now = new Da
   const games = await gamesOn(pt.date);
   const facts = (await readClient(config).fetchPlayerFacts([playerId])).get(playerId);
   if (!facts) throw new LmAddRefused('ESPN does not know that player.', []);
+  const pull = await pullTransactions();
+  if (pull.error) throw new LmAddRefused('Could not verify recent drops. Try again.', []);
   const drops = await lastDrops();
   const checks = checkLmAdd({
     now,
@@ -284,6 +299,7 @@ export async function requestLmAdd(owner: string, playerId: number, now = new Da
   await appendAudit(owner, 'lm.add.requested', { id: fresh.id, playerId, playerName: fresh.playerName });
   const request = await attemptAdd(config, fresh, null);
   await saveLmAddRequest(request);
+  if (!config.dryRun && request.status !== 'added') await scheduleRetry(now, games);
   return { request, checks };
 }
 
@@ -404,25 +420,33 @@ export async function runAdvanceLmClaims(config: EspnLmConfig, now = new Date(),
   let drops: Map<number, string> | null = null;
   let lastRun: string | null = null;
   if (beforeTip) [drops, lastRun] = await Promise.all([deps.drops(), deps.lastRun(now)]);
+  // Give untried players a turn before retrying a blocked roster. Keep
+  // submission order within each player, including competing owners.
+  const lastAttempt = new Map<number, string>();
+  for (const row of requests) {
+    if (!lastAttempt.has(row.playerId)) lastAttempt.set(row.playerId, row.updatedAt);
+  }
+  requests.sort((a, b) => lastAttempt.get(a.playerId)!.localeCompare(lastAttempt.get(b.playerId)!));
   const visited = new Set<number>();
   let attempts = 0;
   for (const request of requests) {
-    if (attempts >= 3 || visited.has(request.playerId)) continue;
+    if (visited.has(request.playerId)) continue;
     if (request.status === 'queued' && allRequests.some(other => other.id !== request.id && other.forDate === request.forDate && other.playerId === request.playerId && other.status === 'added')) {
       const denied: LmAddRequest = { ...request, status: 'denied', note: 'This player was already awarded for this LM Add day.', updatedAt: now.toISOString() };
       if (await deps.transition(denied, request)) output.push({ id: denied.id, status: denied.status, note: denied.note });
       continue;
     }
-    if (request.status === 'processing' && Date.parse(request.updatedAt) > now.getTime() - 2 * 60_000) continue;
     if (request.status === 'queued' && (request.forDate < today || !beforeTip)) {
       const expired: LmAddRequest = { ...request, status: 'denied', updatedAt: now.toISOString(), note: request.note === LM_NO_ROSTER_SPOT ? LM_ROSTER_SPOT_EXPIRED : 'The eligible LM Add window ended before this claim could be awarded.' };
       if (await deps.transition(expired, request)) output.push({ id: expired.id, status: expired.status, note: expired.note });
       continue;
     }
+    visited.add(request.playerId);
+    if (request.status === 'processing' && Date.parse(request.updatedAt) > now.getTime() - 2 * 60_000) continue;
+    if (attempts >= 3) continue;
     const lease: LmAddRequest = { ...request, status: 'processing', updatedAt: now.toISOString(), note: 'Checking ownership and normal-waiver clearance.' };
     if (!await deps.transition(lease, request)) continue;
     attempts++;
-    visited.add(request.playerId);
     try {
       const facts = await deps.facts(request.playerId);
       if (!facts || facts.onTeamId === null) { await deps.save({ ...lease, note: 'Ownership is unknown. Waiting for verified ESPN data.' }); continue; }
@@ -458,13 +482,64 @@ export async function runLmClaimClock(now = new Date()): Promise<LmClockRun['add
   return processLmClaims(now);
 }
 
-async function processLmClaims(now: Date, onlyPlayer?: number) {
+async function processLmClaims(now: Date, onlyPlayer?: number, retry = false) {
   const config = espnLmConfig();
   if (!config) return [];
-  const adds = await runAdvanceLmClaims(config, now, undefined, onlyPlayer);
+  let adds: LmClockRun['adds'];
+  try {
+    adds = await runAdvanceLmClaims(config, now, undefined, onlyPlayer);
+  } finally {
+    if (!retry && !config.dryRun && (onlyPlayer !== undefined || pacific(now).minute === 9)) {
+      const pending = await listLmAddRequests(dataset.season);
+      if (hasPendingAdds(pending, pacific(now).date)) await scheduleRetry(now, await gamesOn(pacific(now).date));
+    }
+  }
   if (!config.dryRun && adds.length > 0) {
     try { await flushLmResultEmails(dataset.season, now); }
     catch (error) { console.error('[lm-result] Email retry deferred:', error instanceof Error ? error.message : 'unknown error'); }
   }
   return adds;
+}
+
+export const lmRetryQueue = new QueueClient();
+export interface LmRetry { date: string; leagueId: string; seasonId: number; due: number }
+
+export function hasPendingAdds(rows: LmAddRequest[], date: string) {
+  return rows.some(row => row.forDate === date && ['queued', 'processing', 'requested', 'waiting-for-drop'].includes(row.status));
+}
+
+async function scheduleRetry(now: Date, games: DayGame[]) {
+  const config = espnLmConfig();
+  const tip = firstTip(games);
+  if (!config || config.dryRun || !tip || !process.env.VERCEL) return;
+  const due = (Math.floor(now.getTime() / 120_000) + 1) * 120_000;
+  if (due >= Date.parse(tip)) return;
+  const message: LmRetry = { date: pacific(now).date, leagueId: config.leagueId, seasonId: config.seasonId, due };
+  try {
+    await lmRetryQueue.send('lm-add-retry', message, {
+      delaySeconds: Math.max(1, Math.ceil((due - Date.now()) / 1000)),
+      retentionSeconds: 600, idempotencyKey: `lm-retry:${config.leagueId}:${due}`,
+    });
+  } catch (error) {
+    console.error('[lm-retry] Could not schedule retry', error instanceof Error ? error.message : error);
+  }
+}
+
+export async function deliverLmRetry(message: LmRetry, now = new Date()) {
+  const config = espnLmConfig();
+  const pt = pacific(now);
+  if (!config || config.dryRun || !message || message.leagueId !== config.leagueId ||
+      message.seasonId !== config.seasonId || message.date !== pt.date || !isWeekend(pt) ||
+      !Number.isFinite(message.due) || now.getTime() < message.due || now.getTime() - message.due >= 600_000) return;
+  const games = await gamesOn(pt.date);
+  const tip = firstTip(games);
+  if (!tip || now.toISOString() >= tip || lmAddWindow(now, games).waiting) return;
+  const rows = await listLmAddRequests(dataset.season);
+  if (!hasPendingAdds(rows, pt.date)) return;
+  try {
+    await processLmClaims(now, undefined, true);
+    if (lmAddWindow(now, games).open) await runAdds(config, now);
+  } finally {
+    if (hasPendingAdds(await listLmAddRequests(dataset.season), pt.date)) await scheduleRetry(now, games);
+  }
 }

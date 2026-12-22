@@ -4,7 +4,7 @@ import { readLeagueOverview, type LeagueOverview } from '../../src/lib/league/le
  * ESPN and keep every row the store has not seen.
  *
  * A pull runs when somebody opens the feed and the last pull is older than
- * five minutes, and once an hour from the clock in server/routes/notify.ts,
+ * five minutes, and on Sunday morning from the clock in server/routes/notify.ts,
  * so the table fills even when nobody is looking. Rows are only ever added.
  * A failed pull leaves the feed as it was and says so in the response.
  */

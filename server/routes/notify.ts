@@ -6,7 +6,9 @@ import { scheduleAutoBench } from '../lib/autoBenchQueue.js';
 import { runDueReminders } from '../lib/notifier.js';
 import { runGamesWarnings } from '../lib/gamesWarningService.js';
 import { refreshTeamNamesNow } from '../lib/teamNameService.js';
-import { runLmClock, runLmClaimClock } from '../lib/lmWeekendService.js';
+import { pacific } from "../../src/lib/league/lmWeekend.js";
+import { pullTransactions } from "../lib/transactionService.js";
+import { retryPastAdds, runLmClock, runLmClaimClock } from '../lib/lmWeekendService.js';
 import { appOrigin } from './auth.js';
 
 const router = Router();
@@ -41,11 +43,12 @@ router.get('/final-scores', async (req: Request, res: Response) => {
 router.get('/scoring', async (req: Request, res: Response) => {
   if (!allowed(req)) { res.status(401).json({ error: 'Not for you' }); return; }
   const now = new Date();
-  const [evaluation, missedGames] = await Promise.all([
+  const [evaluation, retries, missedGames] = await Promise.all([
     runProjectionEvaluationClock(now).catch(() => ({ error: 'Forecast evaluation failed' })),
+    pacific(now).hour === 8 ? retryPastAdds(now) : null,
     runMissedGamesClock(now).catch(() => ({ error: 'Missed-games refresh failed' })),
   ]);
-  res.json({ evaluation, missedGames });
+  res.json({ evaluation, missedGames, retries });
 });
 
 /** GET /api/notify/tick: send whatever the clock says is due. */
@@ -60,7 +63,10 @@ router.get('/tick', async (req: Request, res: Response) => {
       console.error('[notify] lineup warnings failed:', err instanceof Error ? err.message : err);
       return { due: 0, sent: 0, error: 'Lineup warnings failed' };
     });
-    const run = await runDueReminders(new Date(), appOrigin(req));
+    const now = new Date();
+    const pt = pacific(now);
+    if (pt.weekday === 0 && pt.hour === 7) await pullTransactions();
+    const run = await runDueReminders(now, appOrigin(req));
     // Counts only. Who was mailed is not something a log needs to carry.
     console.log(`[notify] tick: ${run.sent} of ${run.due} due reminders sent`);
     res.json({ ...run, games });

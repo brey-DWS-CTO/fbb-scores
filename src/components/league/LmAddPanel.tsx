@@ -50,7 +50,7 @@ export default function LmAddPanel({ compact = false, always = false, historyOnl
 function LmAddContent({ compact, historyOnly }: { compact: boolean; historyOnly: boolean }) {
   const { dataset } = useLeagueData();
   const { identity } = useIdentity();
-  const query = useQuery({ queryKey: ['lm-claims', identity?.owner ?? null, identity?.isCommissioner === true], queryFn: () => fetchLmWeekend(identity), staleTime: 20_000, refetchInterval: REFRESH_MS });
+  const query = useQuery({ queryKey: ['lm-claims', identity?.owner ?? null, identity?.isCommissioner === true], queryFn: () => fetchLmWeekend(identity), staleTime: 20_000, refetchInterval: historyOnly ? false : REFRESH_MS });
   const data = query.data ?? null;
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);

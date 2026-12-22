@@ -49,7 +49,14 @@ export default function LmAddsPage() {
     if (!identity || !player?.espnId) return;
     if (dateProblem) return;
     setBusy(true); setNotice(''); setFailed(false);
-    try { await queueLmClaim(identity, player.espnId, date); setPlayer(null); setPickerKey(key => key + 1); setNotice(`Claim queued for ${dayLabel(date)}. It is not added yet—watch its status below.`); await query.refetch(); }
+    try {
+      const result = await queueLmClaim(identity, player.espnId, date);
+      setPlayer(null);
+      setPickerKey(key => key + 1);
+      setNotice(result.status === 'added' ? 'Player added.' : result.status === 'denied'
+        ? result.note : `Claim queued for ${dayLabel(date)}. Check its status below.`);
+      await query.refetch();
+    }
     catch (error) { setFailed(true); setNotice(apiErrorMessage(error)); }
     finally { setBusy(false); }
   };
