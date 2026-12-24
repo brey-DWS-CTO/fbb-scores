@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 import IdentityChip from './IdentityChip.js';
 import WaiverCountdowns from './WaiverCountdowns.js';
 import WaiverOffersReport from './WaiverOffersReport.js';
 import NavIcon from './NavIcon.js';
 import { useIdentity, useLeagueData } from '../../hooks/useLeague.js';
-import { apiErrorMessage, fetchTransactions, type TransactionsResponse } from '../../lib/league/api.js';
+import { apiErrorMessage, fetchTransactions } from '../../lib/league/api.js';
 import { movesFor, movesOf, type Move } from '../../lib/league/transactions.js';
 
 /** "Oct 27, 2:20 PM" in the viewer's own clock. */
@@ -31,31 +32,11 @@ const REFRESH_MS = 60_000;
 export default function ActivityPage() {
   const { dataset } = useLeagueData();
   const { identity } = useIdentity();
-  const [data, setData] = useState<TransactionsResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const feed = useQuery({ queryKey: ['transactions-feed'], queryFn: () => fetchTransactions(), refetchInterval: REFRESH_MS });
+  const data = feed.data;
+  const error = feed.error ? apiErrorMessage(feed.error) : null;
   const [owner, setOwner] = useState<string | null>(null);
   const [view, setView] = useState<'moves' | 'offers'>('moves');
-
-  useEffect(() => {
-    let alive = true;
-    const load = () => {
-      fetchTransactions()
-        .then((next) => {
-          if (!alive) return;
-          setData(next);
-          setError(null);
-        })
-        .catch((e) => {
-          if (alive) setError(apiErrorMessage(e));
-        });
-    };
-    load();
-    const timer = window.setInterval(load, REFRESH_MS);
-    return () => {
-      alive = false;
-      window.clearInterval(timer);
-    };
-  }, []);
 
   const moves = useMemo(() => movesOf(data?.rows ?? []), [data]);
   const shown = useMemo(() => movesFor(moves, owner), [moves, owner]);

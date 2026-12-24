@@ -1,8 +1,7 @@
 import { reconcileFinalScores } from '../lib/finalScoresService.js';
-import { runProjectionEvaluationClock } from '../lib/projectionEvaluationService.js';
 import { runMissedGamesClock } from '../lib/missedGamesService.js';
 import { Router, type Request, type Response } from 'express';
-import { scheduleAutoBench } from '../lib/autoBenchQueue.js';
+import { planDailyAutoBench } from '../lib/autoBenchQueue.js';
 import { runDueReminders } from '../lib/notifier.js';
 import { runGamesWarnings } from '../lib/gamesWarningService.js';
 import { refreshTeamNamesNow } from '../lib/teamNameService.js';
@@ -39,16 +38,17 @@ router.get('/final-scores', async (req: Request, res: Response) => {
   catch (error) { console.error('[final-scores]', error); res.status(502).json({ error: error instanceof Error ? error.message : 'Final score reconciliation failed' }); }
 });
 
-// Daily score snapshots have their own Pacific 7 and 8 AM guards.
+// Share the 7 AM Pacific wakeup with auto-bench planning and Sunday reminders.
+// The 42-day forecast trial ended Dec 14, 2026. Its saved report stays available.
 router.get('/scoring', async (req: Request, res: Response) => {
   if (!allowed(req)) { res.status(401).json({ error: 'Not for you' }); return; }
   const now = new Date();
-  const [evaluation, retries, missedGames] = await Promise.all([
-    runProjectionEvaluationClock(now).catch(() => ({ error: 'Forecast evaluation failed' })),
-    pacific(now).hour === 8 ? retryPastAdds(now) : null,
+  if (pacific(now).hour !== 7) { res.json({ skipped: true }); return; }
+  const [retries, missedGames] = await Promise.all([
+    retryPastAdds(now),
     runMissedGamesClock(now).catch(() => ({ error: 'Missed-games refresh failed' })),
   ]);
-  res.json({ evaluation, missedGames, retries });
+  res.json({ missedGames, retries });
 });
 
 /** GET /api/notify/tick: send whatever the clock says is due. */
@@ -125,7 +125,7 @@ router.get('/lm-clock', async (req: Request, res: Response) => {
 /** One daily planner creates a delayed delivery for that day's varying waiver time. */
 router.get('/auto-bench-schedule', async (req: Request, res: Response) => {
   if (!allowed(req)) { res.status(401).json({ error: 'Not for you' }); return; }
-  try { res.json(await scheduleAutoBench(new Date())); }
+  try { res.json(await planDailyAutoBench(new Date())); }
   catch { res.status(500).json({ error: 'Could not schedule the daily auto-bench job.' }); }
 });
 

@@ -1,3 +1,6 @@
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { watchingLive } from '../src/hooks/useActivity.ts';
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -42,4 +45,25 @@ test('idle gives the database its five quiet minutes', () => {
   // that never lets it rest.
   assert.ok(IDLE_AFTER_MS <= 5 * 60_000);
   assert.ok(ACTIVE_POLL_MS < IDLE_AFTER_MS);
+});
+
+test('only the mounted live scoreboard or draft keeps polling while idle', () => {
+  const client = new QueryClient();
+  const key = ['scores-week', 'current'];
+  client.setQueryData(key, { days: [{ games: { BOS: { status: 'live' } } }] });
+  assert.equal(watchingLive(client, '/scores'), false);
+  const observer = new QueryObserver(client, { queryKey: key, staleTime: Infinity });
+  const stop = observer.subscribe(() => {});
+  assert.equal(watchingLive(client, '/scores'), true);
+  assert.equal(watchingLive(client, '/activity'), false);
+  client.setQueryData(key, { days: [{ games: { BOS: { status: 'final' } } }] });
+  assert.equal(watchingLive(client, '/scores'), false);
+  stop();
+  const draft = ['league-state', 'anon', 'league'];
+  client.setQueryData(draft, { state: { draft: { startedAt: '2026-10-18' } } });
+  const leave = new QueryObserver(client, { queryKey: draft, staleTime: Infinity }).subscribe(() => {});
+  assert.equal(watchingLive(client, '/draft/tv'), true);
+  assert.equal(watchingLive(client, '/teams'), false);
+  leave();
+  client.clear();
 });

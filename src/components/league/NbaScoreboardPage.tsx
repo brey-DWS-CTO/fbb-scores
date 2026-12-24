@@ -15,7 +15,7 @@ export default function NbaScoreboardPage() {
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(requested) && Number.isFinite(Date.parse(`${requested}T12:00:00Z`))
     && new Date(`${requested}T12:00:00Z`).toISOString().slice(0, 10) === requested;
   const date = valid ? requested : today;
-  const query = useQuery({ queryKey: ['daily-scorers', date], queryFn: () => fetchDailyScorers(date), staleTime: 30_000, refetchInterval: 60_000, retry: 1 });
+  const query = useQuery({ queryKey: ['daily-scorers', date], queryFn: () => fetchDailyScorers(date), staleTime: 30_000, refetchInterval: date === today ? 60_000 : false, retry: 1 });
   const data = query.data;
   const setDate = (value: string) => { if (value) setParams({ date: value }); };
   return <main className="mock-page scores-page nba-scoreboard-page">

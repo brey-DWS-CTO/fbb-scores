@@ -24,10 +24,8 @@ export async function refreshMissedGames(period: number | null, now = new Date()
   });
   return readMissedGamesReport(now);
 }
-/** Daily catch-up in the existing hourly clock; one historical week per run. */
+/** Daily catch-up during morning maintenance; one historical week per run. */
 export async function runMissedGamesClock(now: Date) {
-  const hour = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: '2-digit', hourCycle: 'h23' }).format(now);
-  if (hour !== '08') return { skipped: true };
   const { state } = await getState();
   const ledger = state.missedGames ?? emptyMissedLedger();
   const missing = ledger.calendar.filter(w => w.phase === 'regular' && w.endDate < reportDate(now)

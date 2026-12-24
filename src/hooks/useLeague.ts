@@ -24,7 +24,7 @@ import { leagueDataset } from '../lib/league/data.js';
 import { leagueHistorySeed } from '../lib/league/historyData.js';
 import { applyPlayerPoolToDataset } from '../lib/league/playerPool.js';
 import { draftIsLive, pollInterval } from '../lib/league/polling.js';
-import { idleForMs, wakeOnActivity } from './useActivity.js';
+import { idleForMs } from './useActivity.js';
 import type { LeagueDynamicState } from '../lib/keeper/types.js';
 import type { KeeperScenario } from '../lib/league/keeperScenario.js';
 import { stateSide, type StateSide } from '../lib/league/testDraft.js';
@@ -51,8 +51,6 @@ const EMPTY_STATE: LeagueDynamicState = {
  */
 export function useLeagueState(fast = false, side: StateSide = 'league', poll = true) {
   const { identity } = useIdentity();
-  const queryClient = useQueryClient();
-  useEffect(() => wakeOnActivity(queryClient), [queryClient]);
   const query = useQuery<StateResponse>({
     queryKey: ['league-state', identity?.owner ?? 'anon', side],
     queryFn: () => fetchLeagueState(identity, side === 'test'),

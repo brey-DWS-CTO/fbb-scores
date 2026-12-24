@@ -10,7 +10,7 @@ export function useDailyScorers(date: string) {
     queryKey: ['daily-scorers', date],
     queryFn: () => fetchDailyScorers(date),
     staleTime: 30_000,
-    refetchInterval: 60_000,
+    refetchInterval: date === localDateIso(new Date()) ? 60_000 : false,
     retry: 1,
   });
   // This is always the current roster, even when the fantasy week picker shows history.

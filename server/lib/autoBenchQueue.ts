@@ -14,8 +14,22 @@ export interface AutoBenchScheduler {
   publish(message: AutoBenchMessage, options: { delaySeconds: number; retentionSeconds: number; idempotencyKey: string }): Promise<unknown>;
 }
 export const autoBenchQueue = new QueueClient();
-/** Called once daily at 07:00 UTC, before Pacific midnight or at midnight during DST.
- * Opting in also calls this so an owner joining after the daily planner is covered. */
+// At 07 UTC, check the public schedule without waking Neon. Only early
+// waivers need a plan before the normal 7 AM Pacific maintenance window.
+export async function planDailyAutoBench(now: Date, deps?: AutoBenchScheduler) {
+  if (now.getUTCHours() === 7) {
+    const date = now.toISOString().slice(0, 10);
+    const games = await (deps?.games ?? gamesOn)(date);
+    if (pacific(autoBenchSchedule(date, games).runAt).hour > 7) {
+      return { scheduled: false, reason: 'Plan during morning maintenance' };
+    }
+  } else if (pacific(now).hour !== 7) {
+    return { scheduled: false, reason: 'Outside morning maintenance' };
+  }
+  return scheduleAutoBench(now, deps);
+}
+
+/** Opt-ins also schedule immediately, regardless of the daily clock. */
 export async function scheduleAutoBench(now = new Date(), deps?: AutoBenchScheduler) {
   const config = espnLmConfig();
   if (!config) return { scheduled: false, reason: 'ESPN is unavailable' };
