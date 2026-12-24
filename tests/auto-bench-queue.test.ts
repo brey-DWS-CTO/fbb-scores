@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { scheduleAutoBench, deliverAutoBench, type AutoBenchMessage, type AutoBenchScheduler } from '../server/lib/autoBenchQueue.js';
+import { planDailyAutoBench, scheduleAutoBench, deliverAutoBench, type AutoBenchMessage, type AutoBenchScheduler } from '../server/lib/autoBenchQueue.js';
 import { readFileSync } from 'node:fs';
 
 // Injected publisher: tests never connect to Vercel Queues or ESPN.
@@ -46,8 +46,31 @@ test('queue delivery validates league, season, date and due time before invoking
 });
 test('auto-bench has a daily planner and private delayed consumer, with no LM-clock invocation', () => {
   const config = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
-  assert.deepEqual(config.crons.filter((entry: { path: string }) => entry.path.includes('auto-bench')), [{ path: '/api/notify/auto-bench-schedule', schedule: '0 7 * * *' }]);
+  assert.deepEqual(config.crons.filter((entry: { path: string }) => entry.path.includes('auto-bench')), [{ path: '/api/notify/auto-bench-schedule', schedule: '0 7,14,15 * * *' }]);
   assert.deepEqual(config.functions['api/auto-bench.ts'].experimentalTriggers, [{ type: 'queue/v2beta', topic: 'daily-waiver-auto-bench' }]);
   const notify = readFileSync(new URL('../server/routes/notify.ts', import.meta.url), 'utf8');
   assert.equal(notify.includes('runAutoBench('), false);
+});
+
+test('normal days touch the store only at 7 AM Pacific, including DST changes', async () => {
+  for (const [date, hour] of [['2026-03-08', 14], ['2026-11-01', 15]] as const) {
+    const normal = source();
+    let reads = 0;
+    normal.deps.eligible = async () => { reads++; return true; };
+    for (const utc of [7, 14, 15]) {
+      const now = new Date(date + 'T00:00:00Z');
+      now.setUTCHours(utc);
+      const result = await planDailyAutoBench(now, normal.deps);
+      assert.equal(result.scheduled, utc === hour);
+    }
+    assert.equal(reads, 1);
+    assert.equal(normal.sent.length, 1);
+  }
+});
+
+test('unusually early waivers still schedule before morning maintenance', async () => {
+  const early = source();
+  early.deps.games = async () => [{ home: 'BOS', away: 'DEN', tipoff: '2026-12-20T15:00:00Z' }];
+  await planDailyAutoBench(new Date('2026-12-20T07:00:00Z'), early.deps);
+  assert.equal(early.sent[0].message.runAt, '2026-12-20T14:05:00.000Z');
 });

@@ -1,3 +1,5 @@
+import { idleForMs } from '../../hooks/useActivity.js';
+import { IDLE_AFTER_MS } from '../../lib/league/polling.js';
 import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -82,7 +84,7 @@ function SharedMockScreen({ id }: { id: string }) {
       const room = query.state.data?.room;
       if (!room) return false;
       const phase = sharedMockPhase(room);
-      return phase === 'live' ? 3_000 : phase === 'waiting' ? 5_000 : false;
+      return phase === 'live' ? 3_000 : phase === 'waiting' && !document.hidden && idleForMs() < IDLE_AFTER_MS ? 5_000 : false;
     },
     // Keep up even in a tab that is not in front, so a laptop with the room
     // behind another window still picks from its own queue when its clock

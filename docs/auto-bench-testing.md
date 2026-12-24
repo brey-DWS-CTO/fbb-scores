@@ -4,7 +4,7 @@ Owners enable **Auto-bench my new pickups** on **My Team**. All members can open
 
 ## Schedule
 
-A daily cron at 07:00 UTC plans the upcoming Pacific day's run. It publishes one Vercel Queue message delayed until 5 minutes after that day's waiver time, calculated using the same NBA schedule and Pacific-time rules as the waiver clock. Opting in also publishes idempotently, covering owners who join after the daily planner.
+The planner checks the public NBA schedule at 07:00 UTC. It schedules early waivers then if auto-bench would run before 8 AM Pacific. Otherwise it waits until 7 AM Pacific to share the database wakeup with score maintenance. It publishes one Vercel Queue message delayed until 5 minutes after that day's waiver time, calculated using the same NBA schedule and Pacific-time rules as the waiver clock. Opting in also publishes idempotently, covering owners who join after the daily planner.
 
 The private queue consumer is `api/auto-bench.ts`, topic `daily-waiver-auto-bench`. Auto-bench is not invoked by `/api/notify/lm-clock`. Queue publish deduplication and durable per-owner daily claims prevent duplicate batches. Every eligible pickup in an owner's batch is considered. LM adds, including queued LM claims, are excluded.
 

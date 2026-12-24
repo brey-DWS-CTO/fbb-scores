@@ -9,8 +9,6 @@ import { ACHIEVEMENTS, type AchievementId } from '../../lib/league/achievements.
 
 /** Seconds before a toast with nothing to reveal tidies itself away. One with a reveal waits for a tap. */
 const AUTO_CLOSE_SECONDS = 8;
-/** How often to look while the page sits open. Every change you make also looks. */
-const POLL_MS = 60_000;
 
 const TITLE = new Map(ACHIEVEMENTS.map((a) => [a.id, a.title]));
 
@@ -86,13 +84,14 @@ export default function AchievementToast() {
     };
   }, [check]);
 
-  // On arrival, on every page change, and now and then.
+  // Check on arrival, navigation and return to the tab.
   useEffect(() => {
     void check();
   }, [check, pathname]);
   useEffect(() => {
-    const id = window.setInterval(() => void check(), POLL_MS);
-    return () => window.clearInterval(id);
+    const onVisible = () => { if (!document.hidden) void check(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
   }, [check]);
 
   const close = useCallback(() => setShown(null), []);
